@@ -18,7 +18,8 @@ function pageWithLayers(count: number) {
   return { graph, page: target, layers: moved }
 }
 
-test('a page that arrives in pieces gains each piece as it arrives', async () => {
+// A page load reaches the graph whole or not at all: its pieces wait for the worker's answer.
+test('a page that arrives in pieces gains them all at once, with its answer', async () => {
   const { graph, page, layers } = pageWithLayers(4)
   const worker = populationPort()
   const client = createPopulationWorkerClient(graph, worker.worker, worker.port)
@@ -26,8 +27,9 @@ test('a page that arrives in pieces gains each piece as it arrives', async () =>
     const pending = client.populate(page.id)
     const { requestId, baseRevision } = worker.request()
     worker.send({ type: 'population-chunk', requestId, created: layers.slice(0, 2) })
-    expect(graph.getChildren(page.id)).toHaveLength(2)
+    expect(graph.getChildren(page.id)).toHaveLength(0)
     worker.send({ type: 'population-chunk', requestId, created: layers.slice(2) })
+    expect(graph.getChildren(page.id)).toHaveLength(0)
     worker.send({
       type: 'population-result',
       requestId,
@@ -66,7 +68,7 @@ test('a page load that fails after some pieces leaves none of its layers', async
   }
 })
 
-test('a page load that fails keeps a layer added inside its layers meanwhile', async () => {
+test('a page load that fails keeps a layer added on its page meanwhile where it was put', async () => {
   const { graph, page, layers } = pageWithLayers(1)
   const frame = { ...layers[0], type: 'FRAME' as const, x: 40, y: 30 }
   const worker = populationPort()
@@ -75,20 +77,19 @@ test('a page load that fails keeps a layer added inside its layers meanwhile', a
     const pending = client.populate(page.id)
     const { requestId } = worker.request()
     worker.send({ type: 'population-chunk', requestId, created: [frame] })
-    const added = graph.createNode('RECTANGLE', frame.id, { name: 'Added', x: 5, y: 5 })
+    const added = graph.createNode('RECTANGLE', page.id, { name: 'Added', x: 5, y: 5 })
     worker.send({ type: 'population-error', requestId, error: 'Worker failed' })
     expect(await pending).toBeNull()
     expect(graph.getNode(frame.id)).toBeUndefined()
-    expect(graph.getNode(added.id)?.parentId).toBe(page.id)
-    expect(graph.getAbsolutePosition(added.id)).toEqual({ x: 45, y: 35 })
+    expect(graph.getChildren(page.id).map((node) => node.id)).toEqual([added.id])
+    expect(graph.getAbsolutePosition(added.id)).toEqual({ x: 5, y: 5 })
   } finally {
     client.terminate()
   }
 })
 
-test('a loaded layer moved or removed before the load finishes stays where the edit left it', async () => {
+test('edits made while a page loads stay as they were made when its layers arrive', async () => {
   const { graph, page, layers } = pageWithLayers(2)
-  const [moved, removed] = layers
   const other = graph.createNode('FRAME', page.id, { name: 'Other' })
   const worker = populationPort()
   const client = createPopulationWorkerClient(graph, worker.worker, worker.port)
@@ -96,8 +97,8 @@ test('a loaded layer moved or removed before the load finishes stays where the e
     const pending = client.populate(page.id)
     const { requestId, baseRevision } = worker.request()
     worker.send({ type: 'population-chunk', requestId, created: layers })
-    graph.reparentNode(moved.id, other.id)
-    graph.deleteNode(removed.id)
+    graph.updateNode(other.id, { name: 'Renamed' })
+    const mine = graph.createNode('RECTANGLE', page.id, { name: 'Mine' })
     worker.send({
       type: 'population-result',
       requestId,
@@ -105,14 +106,17 @@ test('a loaded layer moved or removed before the load finishes stays where the e
       populated: true,
       delta: {
         created: [],
-        updated: [[page.id, { childIds: [other.id, moved.id, removed.id] }]],
+        updated: [
+          [page.id, { childIds: [other.id, ...layers.map((layer) => layer.id)] }],
+          [other.id, { name: 'Other' }]
+        ],
         deleted: [],
         populatedRootIds: [page.id]
       }
     })
     expect(await pending).toBe(true)
-    expect(page.childIds).toEqual([other.id])
-    expect(graph.getNode(other.id)?.childIds).toEqual([moved.id])
+    expect(graph.getNode(other.id)?.name).toBe('Renamed')
+    expect(page.childIds).toEqual([other.id, mine.id, ...layers.map((layer) => layer.id)])
   } finally {
     client.terminate()
   }
