@@ -2,8 +2,9 @@ import { expect, test } from 'bun:test'
 
 import { figArchiveOf } from '#fig-tests/helpers/fig-fixtures'
 import { createArchiveDocumentReader } from '#fig/document/read'
+import { DOCUMENT_UNIT, fileUnits } from '#fig/document/units'
 
-import { DOCUMENT_UNIT, fileUnits, materializeFigArchive } from '@open-pencil/fig'
+import { materializeFigArchive } from '@open-pencil/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { guid } from '@open-pencil/test-support/fig/guid'
 
