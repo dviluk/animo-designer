@@ -196,7 +196,10 @@ export function createFigDocumentSession(
     },
     /** Which unit each stored layer of the file is in, and the units each unit hangs from. */
     units(): FileUnits {
-      units ??= fileUnits(archive.reader)
+      // A loop repair the units run first reports what it leaves out, as a page load's would.
+      units ??= fileUnits(archive.reader, (instanceId) =>
+        sessionOptions.onCyclicComponent?.({ instanceId })
+      )
       return units
     },
     /**

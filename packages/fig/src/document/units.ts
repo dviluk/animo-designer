@@ -13,12 +13,16 @@ export interface FileUnits {
   parents: ReadonlyMap<string, ReadonlySet<string>>
 }
 
-/** What the units read of a file: its pages, and each record's header and saved children. */
+/**
+ * What the units read of a file: its pages, each record's header and saved children, and whether
+ * a load leaves a record out.
+ */
 interface UnitReader {
   readonly pages: ReadonlyArray<{ readonly id: string }>
   readonly recordIds: ReadonlySet<string>
   recordHeader(id: string): NodeChange | undefined
   savedChildIds(id: string): string[]
+  leftOut(id: string, report?: (instanceId: string) => void): boolean
 }
 
 /**
@@ -43,12 +47,14 @@ function isDocumentData(record: NodeChange): boolean {
  *
  * A slot's content frame, which the file keeps on the internal canvas, is in no unit, nor are its
  * layers: no load builds it as a layer of its own, and a window shows it only as the slot frame of
- * the instance that assigns it, a copy, which an edit writes in that instance's overrides.
+ * the instance that assigns it, a copy, which an edit writes in that instance's overrides. Nor is
+ * an instance a component loop repair leaves out, which no load builds at all; `onLeftOut` hears of
+ * each one if the units run the repair first.
  *
  * A unit hangs from the units its layers' parents are in, so every chain ends at the document's.
  * Keys are a kind and a GUID, the same in every window and on every reopen.
  */
-export function fileUnits(reader: UnitReader): FileUnits {
+export function fileUnits(reader: UnitReader, onLeftOut?: (instanceId: string) => void): FileUnits {
   const units = new Map<string, string>()
   const parents = new Map<string, Set<string>>([[DOCUMENT_UNIT, new Set()]])
   const holdsDefinition = new Map<string, boolean>()
@@ -74,7 +80,7 @@ export function fileUnits(reader: UnitReader): FileUnits {
   const visit = (id: string, layers: string, inDefinition: boolean): void => {
     for (const child of reader.savedChildIds(id)) {
       const record = reader.recordHeader(child)
-      if (!record || record.isSlotContent === true) continue
+      if (!record || record.isSlotContent === true || reader.leftOut(child, onLeftOut)) continue
       if (isDocumentData(record)) {
         place(child, DOCUMENT_UNIT, id)
         visit(child, DOCUMENT_UNIT, inDefinition)

@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { deflateSync } from 'fflate'
 
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
-import { parseFigBuffer, writeFigArchive } from '@open-pencil/fig'
+import { createFigDocumentSession, parseFigBuffer, writeFigArchive } from '@open-pencil/fig'
 import type { GUID } from '@open-pencil/kiwi/fig'
 import {
   getCompiledSchema,
@@ -14,6 +14,8 @@ import {
 import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import { readerDiagnostics } from '#core/kiwi/fig/session/document-state'
+import { readerSessionOptions, type FigReaderDiagnostic } from '#core/kiwi/fig/session/options'
+import { buildFigUnitFromFile } from '#core/kiwi/fig/units/build'
 
 const guid = (localID: number): GUID => ({ sessionID: 1, localID })
 
@@ -88,6 +90,23 @@ test('a save drops the instance a component loop repair left out', async () => {
   expect(edited.get('1:1')?.name).toBe('Edited page')
   expect(edited.has('1:11')).toBe(true)
   expect(edited.has('1:21')).toBe(false)
+})
+
+test('the units leave out the instance a component loop repair drops, and every unit builds', async () => {
+  const bytes = await loopedFile()
+  const diagnostics: FigReaderDiagnostic[] = []
+  const session = createFigDocumentSession(bytes, readerSessionOptions(diagnostics))
+  const { units } = session.units()
+  expect(units.has('1:21')).toBe(false)
+  expect(units.get('1:11')).toBe('component:1:10')
+  for (const page of session.pages) session.loadPage(page.id)
+  // Reported once, as a page load reports it, though the units ran the repair first.
+  expect(
+    diagnostics.flatMap((entry) => (entry.kind === 'cycle' ? [entry.diagnostic] : []))
+  ).toEqual([{ instanceId: '1:21' }])
+  for (const key of new Set(units.values())) {
+    expect(buildFigUnitFromFile(bytes.slice(0), key).key).toBe(key)
+  }
 })
 
 test.each([false, true])(
