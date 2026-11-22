@@ -2,7 +2,7 @@ import { isEqual } from 'es-toolkit/predicate'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { Effect as KiwiEffect, NodeChange, Paint } from '@open-pencil/kiwi/fig/codec'
-import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import { claimDerivedLayerId, type SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import { scaleGeometryPaths } from '@open-pencil/scene-graph/copy'
 import {
   assignmentOverrideField,
@@ -117,9 +117,15 @@ export interface MaterializeInstanceOptions {
   existingNodes?: ReadonlyMap<InstanceOccurrence, SceneNode>
   /**
    * The id to create a layer under that is a record of its own, not a copy inside an instance:
-   * its saved GUID, so it keeps one id across loads. Undefined creates it under a fresh id.
+   * its saved GUID, so it keeps one id across loads, or one derived from the file for a repeated
+   * record. Undefined creates it under a fresh id.
    */
-  recordId?: (occurrence: InstanceOccurrence) => string | undefined
+  recordId?: (occurrence: InstanceOccurrence, parentId: string) => string | undefined
+  /**
+   * What already holds an id a copy would derive, said for its refusal, or undefined when it is
+   * free; by default a layer or another entity of the graph.
+   */
+  idHolder?: (id: string) => string | undefined
   /** The copies this materialization's reconcile left out of the occurrence trees it builds. */
   leftOutCopies?: LeftOutCopies
 }
@@ -141,6 +147,9 @@ export function materializeInstance(
   options: MaterializeInstanceOptions = {}
 ): MaterializedInstance {
   const { blobs = [], sourceChildren = new Map(), existingNodes = new Map(), recordId } = options
+  const idHolder =
+    options.idHolder ??
+    ((id: string) => (graph.isEntityIdTaken(id) ? `held in the graph` : undefined))
   if (!graph.getNode(parentId)) throw new Error('Missing materialization parent')
   const prepared = new Map<InstanceOccurrence, ReturnType<typeof nodeChangeToProps>>()
   const validate = (current: InstanceOccurrence): void => {
@@ -185,7 +194,10 @@ export function materializeInstance(
       }
     }
   }
-  /** A record of its own takes its saved GUID, and a copy inside an instance a fresh id. */
+  /**
+   * A record of its own takes the id `recordId` gives it, and a copy inside an instance one derived
+   * from that instance and the component layer it copies, so every window names it the same way.
+   */
   const createLayer = (
     current: InstanceOccurrence,
     nodeType: SceneNode['type'],
@@ -193,7 +205,20 @@ export function materializeInstance(
     props: Partial<SceneNode>,
     owner: SceneNode | undefined
   ): SceneNode => {
-    const id = owner ? undefined : recordId?.(current)
+    if (owner) {
+      const layer = sourceChildren.get(current) ?? current.sourceId
+      // A save writes the content an instance gave a slot as the slot frame itself, under its id,
+      // so the content frame this slot is read from holds the id it derives: the same layer.
+      const holder = (id: string) =>
+        id === current.slotContentId && !graph.isEntityIdTaken(id) ? undefined : idHolder(id)
+      const id = claimDerivedLayerId(
+        ['copy', owner.id, layer],
+        `the copy of ${layer} in the instance ${owner.id}`,
+        holder
+      )
+      return graph.createNodeWithId(id, nodeType, parent, props)
+    }
+    const id = recordId?.(current, parent)
     return id
       ? graph.createNodeWithId(id, nodeType, parent, props)
       : graph.createNode(nodeType, parent, props)

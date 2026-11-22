@@ -1,6 +1,11 @@
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { guidToString } from '@open-pencil/kiwi/fig/guid'
-import { generateId, SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
+import {
+  claimDerivedLayerId,
+  generateId,
+  SceneGraph,
+  type SceneNode
+} from '@open-pencil/scene-graph'
 import { OPEN_PENCIL_PLUGIN_DATA } from '@open-pencil/scene-graph/plugin-data'
 import { remapStyleRunReferences } from '@open-pencil/scene-graph/text'
 
@@ -282,9 +287,28 @@ function materializeReaderInto(
       if (occurrence.layoutScale !== undefined) layoutScales.set(node.id, occurrence.layoutScale)
     }
   }
-  /** A record's layer keeps the record's GUID, unless a layer has it already: a repeated record. */
-  const recordId = ({ sourceId }: InstanceOccurrence): string | undefined =>
-    graph.isEntityIdTaken(sourceId) ? undefined : sourceId
+  /**
+   * What holds an id a layer of this load would derive, for its refusal: a layer, another entity,
+   * or a record of the file, whose GUID a page loaded later still needs free.
+   */
+  const idHolder = (id: string): string | undefined => {
+    const node = graph.getNode(id)
+    if (node) return `the layer ${id} ("${node.name}")`
+    if (graph.isEntityIdTaken(id)) return `the id of another entity`
+    return state.recordIds.has(id) ? `a record's GUID in the file` : undefined
+  }
+  /**
+   * A record's layer keeps the record's GUID. A repeated record, whose GUID a layer has already,
+   * takes an id derived from that GUID and its parent, never the next free one.
+   */
+  const recordId = ({ sourceId }: InstanceOccurrence, parentId: string): string =>
+    graph.isEntityIdTaken(sourceId)
+      ? claimDerivedLayerId(
+          ['repeat', sourceId, parentId],
+          `the repeated record ${sourceId} under ${parentId}`,
+          idHolder
+        )
+      : sourceId
   /** Generated frames whose records name other layers, linked once the pass has made them. */
   const linked: Array<{ node: SceneNode; record: NodeChange }> = []
   const createShells = (occurrence: InstanceOccurrence, parentId: string): void => {
@@ -297,10 +321,7 @@ function materializeReaderInto(
     const { nodeType, ...props } = nodeChangeToProps(occurrence.properties, blobs)
     if (nodeType === 'DOCUMENT' || nodeType === 'VARIABLE')
       throw new Error(`Unsupported scene type ${nodeType}`)
-    const id = recordId(occurrence)
-    const node = id
-      ? graph.createNodeWithId(id, nodeType, parentId, props)
-      : graph.createNode(nodeType, parentId, props)
+    const node = graph.createNodeWithId(recordId(occurrence, parentId), nodeType, parentId, props)
     sources.set(occurrence.sourceId, node.id)
     if (node.type === 'COMPONENT') componentIds.set(occurrence.sourceId, node.id)
     const codec = generatedFrameCodec(node.type)
@@ -340,6 +361,7 @@ function materializeReaderInto(
       sourceChildren: mapInstanceSourceChildren(item.occurrence, components),
       existingNodes,
       recordId,
+      idHolder,
       leftOutCopies
     })
     rememberDerivedSizes(built.nodes)
@@ -377,6 +399,7 @@ function materializeReaderInto(
           blobs,
           sourceChildren: mapInstanceSourceChildren(child, components),
           recordId,
+          idHolder,
           leftOutCopies
         })
         rememberDerivedSizes(materialized.nodes)

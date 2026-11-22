@@ -50,6 +50,8 @@ test('one edit that syncs several components takes one place in what undo can br
   expect(restoreAfter(DEFAULT_HISTORY_LIMIT - 1, 3)).toEqual({ sameCopy: true, text: 'override' })
 })
 
+// A copy's id derives from its instance and the layer it copies, so a fresh copy takes the same id:
+// only its overrides tell it from the one undo could have brought back.
 test('a removed copy older than the undo history is forgotten, so the layer comes back fresh', () => {
-  expect(restoreAfter(DEFAULT_HISTORY_LIMIT)).toEqual({ sameCopy: false, text: 'a' })
+  expect(restoreAfter(DEFAULT_HISTORY_LIMIT)).toEqual({ sameCopy: true, text: 'a' })
 })

@@ -6,6 +6,7 @@ import { isEqual } from 'es-toolkit/predicate'
 import { cloneNodeProps, copyEffects, copyFills, copyStrokes, copyStyleRuns } from '../copy'
 import type { NodeCloneMode } from '../copy'
 import type { SceneGraph } from '../graph'
+import { claimDerivedLayerId } from '../ids'
 import { scaleNodeChanges } from '../scaling/node'
 import { ownsSlotContent, slotPropertyId } from '../slots/frames'
 import {
@@ -246,6 +247,22 @@ function applySyncedModes(graph: SceneGraph, target: SceneNode, updates: Partial
     graph.updateNode(target.id, { variableModes: updates.variableModes })
 }
 
+/** The instance a layer under `parent` is a copy inside: `parent` itself or its nearest instance above. */
+function owningInstance(graph: SceneGraph, parent: SceneNode): SceneNode | undefined {
+  for (
+    let at: SceneNode | undefined = parent;
+    at;
+    at = at.parentId ? graph.getNode(at.parentId) : undefined
+  ) {
+    if (at.type === 'INSTANCE') return at
+  }
+  return undefined
+}
+
+/**
+ * A copy of `src` under `targetParent`. Inside an instance its id derives from that instance and
+ * `src`, as a load derives it, so a sync in any window names the copy the same way.
+ */
 export function cloneChildInCoordinates(
   graph: SceneGraph,
   src: SceneNode,
@@ -255,10 +272,26 @@ export function cloneChildInCoordinates(
 ): SceneNode {
   const componentScale =
     (src.componentScale * targetParent.componentScale) / sourceParent.componentScale
-  const clone = graph.createNode(src.type, targetParent.id, {
+  const props = {
     ...cloneNodeProps(sourceInTargetCoordinates(src, componentScale), src.id, mode),
     componentScale
-  })
+  }
+  const owner = owningInstance(graph, targetParent)
+  const clone = owner
+    ? graph.createNodeWithId(
+        claimDerivedLayerId(
+          ['copy', owner.id, src.id],
+          `the copy of ${src.id} in the instance ${owner.id}`,
+          (id) =>
+            graph.isEntityIdTaken(id)
+              ? `held by ${graph.getNode(id)?.name ?? 'another entity'}`
+              : undefined
+        ),
+        src.type,
+        targetParent.id,
+        props
+      )
+    : graph.createNode(src.type, targetParent.id, props)
   copyAppliedBoundPaints(src, clone)
   return clone
 }

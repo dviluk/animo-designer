@@ -1,7 +1,11 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
+
+import { DEFAULT_SLOT_CONTENT } from '#fig/instance-overrides/types'
 
 import { materializeDocument } from '@open-pencil/fig'
+import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
+import { deriveLayerId, LayerIdCollisionError } from '@open-pencil/scene-graph'
 import { guid } from '@open-pencil/test-support/fig/guid'
 
 const DOCUMENT = { sessionID: 0, localID: 0 }
@@ -75,4 +79,155 @@ test('ids the import mints skip the GUIDs of pages it has not read', () => {
   expect(graph.getNode('0:1')?.name).toBe('Later')
   expect(graph.getChildren('1:4')).toHaveLength(1)
   for (const { localID } of unread.slice(1)) expect(graph.getNode(`0:${localID}`)).toBeUndefined()
+})
+
+test('a copy whose derived id is a record’s GUID in the file refuses its page, naming both, and takes no other id', () => {
+  const derived = deriveLayerId(['copy', '1:4', '1:3'])
+  const [sessionID, localID] = derived.split(':').map(Number)
+  const changes: NodeChange[] = [
+    { guid: DOCUMENT, type: 'DOCUMENT' },
+    {
+      guid: guid(1),
+      type: 'CANVAS',
+      name: 'Design',
+      parentIndex: { guid: DOCUMENT, position: '!' }
+    },
+    { guid: guid(2), type: 'SYMBOL', parentIndex: { guid: guid(1), position: '!' } },
+    {
+      guid: guid(3),
+      type: 'TEXT',
+      parentIndex: { guid: guid(2), position: '!' },
+      textData: { characters: 'Label' }
+    },
+    {
+      guid: guid(4),
+      type: 'INSTANCE',
+      parentIndex: { guid: guid(1), position: '"' },
+      symbolData: { symbolID: guid(2) }
+    },
+    { guid: { sessionID, localID }, type: 'CANVAS', name: 'Later' }
+  ]
+  const logged = spyOn(console, 'error').mockImplementation(() => undefined)
+  try {
+    expect(() => materializeDocument(changes, [], { pageIds: new Set(['1:1']) })).toThrow(
+      LayerIdCollisionError
+    )
+    const [message] = logged.mock.calls.at(-1) ?? []
+    expect(String(message)).toContain(derived)
+    expect(String(message)).toContain('1:4')
+  } finally {
+    logged.mockRestore()
+  }
+})
+
+/** The derived id as a record's GUID. */
+function guidOf(id: string): GUID {
+  const [sessionID, localID] = id.split(':').map(Number)
+  return { sessionID, localID }
+}
+
+/**
+ * A Card whose slot frame 1:4 holds Default, and an instance 1:6 assigning it the content frame
+ * `content`, kept on the internal canvas and holding Added; `more` are further records.
+ */
+function slottedCard(content: GUID, more: NodeChange[] = []): NodeChange[] {
+  const slotValue = (target: GUID) => ({
+    value: { slotContentIdValue: { guid: target } },
+    dataType: 'SLOT_CONTENT_ID',
+    resolvedDataType: 'SLOT_CONTENT_ID'
+  })
+  return [
+    { guid: DOCUMENT, type: 'DOCUMENT' },
+    { guid: guid(2), type: 'CANVAS', parentIndex: { guid: DOCUMENT, position: '!' } },
+    {
+      guid: guid(20),
+      type: 'CANVAS',
+      name: 'Internal Only Canvas',
+      internalOnly: true,
+      parentIndex: { guid: DOCUMENT, position: '"' }
+    },
+    {
+      guid: guid(3),
+      type: 'SYMBOL',
+      name: 'Card',
+      parentIndex: { guid: guid(2), position: 'a' },
+      componentPropDefs: [
+        { id: guid(10), name: 'Content', type: 'SLOT', varValue: slotValue(DEFAULT_SLOT_CONTENT) }
+      ]
+    },
+    {
+      guid: guid(4),
+      type: 'FRAME',
+      name: 'Content',
+      parentIndex: { guid: guid(3), position: 'a' },
+      parameterConsumptionMap: {
+        entries: [
+          {
+            variableField: 'SLOT_CONTENT_ID',
+            variableData: {
+              value: { propRefValue: { defId: guid(10) } },
+              dataType: 'PROP_REF',
+              resolvedDataType: 'SLOT_CONTENT_ID'
+            }
+          }
+        ]
+      }
+    },
+    {
+      guid: guid(5),
+      type: 'TEXT',
+      name: 'Default',
+      parentIndex: { guid: guid(4), position: 'a' },
+      textData: { characters: 'Default' }
+    },
+    {
+      guid: guid(6),
+      type: 'INSTANCE',
+      name: 'Card',
+      parentIndex: { guid: guid(2), position: 'b' },
+      symbolData: { symbolID: guid(3) },
+      componentPropAssignments: [{ defID: guid(10), varValue: slotValue(content) }]
+    },
+    {
+      guid: content,
+      type: 'FRAME',
+      name: 'Content',
+      isSlotContent: true,
+      parentIndex: { guid: guid(20), position: 'a' }
+    },
+    {
+      guid: guid(7),
+      type: 'TEXT',
+      name: 'Added',
+      parentIndex: { guid: content, position: 'a' },
+      textData: { characters: 'Added' }
+    },
+    ...more
+  ] as NodeChange[]
+}
+
+test('a slot frame whose content frame holds the id it derives, as a save writes it, is that layer', () => {
+  const slot = deriveLayerId(['copy', '1:6', '1:4'])
+  const { graph } = materializeDocument(slottedCard(guidOf(slot)))
+  expect(graph.getNode(slot)?.parentId).toBe('1:6')
+  expect(graph.getChildren(slot).map((layer) => layer.name)).toEqual(['Added'])
+})
+
+test('a slot frame whose derived id another record holds is refused, naming both', () => {
+  const slot = deriveLayerId(['copy', '1:6', '1:4'])
+  const other: NodeChange = {
+    guid: guidOf(slot),
+    type: 'RECTANGLE',
+    name: 'Other',
+    parentIndex: { guid: guid(2), position: 'c' }
+  }
+  const logged = spyOn(console, 'error').mockImplementation(() => undefined)
+  try {
+    expect(() => materializeDocument(slottedCard(guid(99), [other]))).toThrow(LayerIdCollisionError)
+    const [message] = logged.mock.calls.at(-1) ?? []
+    expect(String(message)).toContain(slot)
+    expect(String(message)).toContain('1:6')
+  } finally {
+    logged.mockRestore()
+  }
 })

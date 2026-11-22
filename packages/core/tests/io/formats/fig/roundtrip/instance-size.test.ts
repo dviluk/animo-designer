@@ -5,7 +5,7 @@ import { headlessRenderer } from '@open-pencil/core/io/formats/raster'
 import { computeAllLayouts, installTextMeasurer } from '@open-pencil/core/layout'
 import { prepareGraphFonts } from '@open-pencil/core/text'
 import { initCodec } from '@open-pencil/kiwi/fig/codec'
-import { SceneGraph } from '@open-pencil/scene-graph'
+import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import { expectDefined } from '@open-pencil/test-support/assert'
 import { runsHeavyTests } from '@open-pencil/test-support/heavy'
 import { readFixtureArrayBuffer } from '@open-pencil/test-support/paths'
@@ -51,12 +51,26 @@ test('a hug instance keeps the height its own text laid it out to when reopened'
   expect(reopened.getChildren(expectDefined(reopenedInstance, 'instance').id)[0]?.height).toBe(80)
 })
 
+/** The one layer inside `instanceId`, at any depth, that copies the component layer `layerId`. */
+function copyInside(graph: SceneGraph, instanceId: string, layerId: string) {
+  const copies: SceneNode[] = []
+  const visit = (id: string) => {
+    for (const child of graph.getChildren(id)) {
+      if (child.componentId === layerId) copies.push(child)
+      visit(child.id)
+    }
+  }
+  visit(instanceId)
+  return copies.length === 1 ? copies[0] : undefined
+}
+
 test.if(runsHeavyTests)(
   'scaled instance text is laid out for its overridden string, as Figma shows it',
   async () => {
     const graph = await parseFigFile(readFixtureArrayBuffer('gold-preview.fig'))
     // The file saves no size for this copy, only the text "Category" over the component's "Copy".
-    const copy = expectDefined(graph.getNode('0:1273'), 'scaled instance text')
+    // It has no record of its own, so it is found as the one copy of the text 1:1829 in 1:3503.
+    const copy = expectDefined(copyInside(graph, '1:3503', '1:1829'), 'scaled instance text')
     const renderer = await headlessRenderer()
     const uninstall = installTextMeasurer((node, maxWidth) =>
       renderer.measureTextNode(node, maxWidth)

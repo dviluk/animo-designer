@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 
-import { SceneGraph, setIdSession } from '@open-pencil/scene-graph'
+import { randomIdSession } from '#scene-graph/ids'
+
+import { DERIVED_SESSION_MIN, SceneGraph, setIdSession } from '@open-pencil/scene-graph'
 
 import { pageId } from './helpers'
 
@@ -83,6 +85,12 @@ describe('SceneGraph ID generator', () => {
     expect(root[0]).toBeGreaterThanOrEqual(2)
     expect(root[0]).toBeLessThan(2 ** 31)
     expect(page).toEqual([root[0], root[1] + 1])
+  })
+
+  test('a random session stays below the sessions kept for ids derived from a file', () => {
+    const sessions = Array.from({ length: 10_000 }, randomIdSession)
+    expect(sessions.every((session) => session >= 2 && session < DERIVED_SESSION_MIN)).toBe(true)
+    expect(DERIVED_SESSION_MIN).toBe(2 ** 30)
   })
 
   test('the ID session prefixes every ID minted afterwards', () => {
