@@ -260,8 +260,9 @@ secrets.
 - **The setting:** none; this is a fix. If upstream fixes it, take theirs and drop this change.
 - **The files:** `packages/collab/src/graph-sync.ts` (`isTakingStoredContent`, and what is held back),
   `packages/collab/src/saves.ts` (`STORED_CONTENT`), `packages/collab/src/index.ts`,
-  `tests/integration/collab/cloud/opening.test.ts` (three cases), and `tests/helpers/collab/cloud.ts` (`heldJoin`,
-  `forgetSavedCopy`).
+  `tests/integration/collab/cloud/opening.test.ts` (three cases, and two that guard the other way: an edit made in the
+  same flush as a page's layers, and one made while the room is on its way, still count and are written for upload),
+  and `tests/helpers/collab/cloud.ts` (`heldJoin`, `forgetSavedCopy`).
 
 ## What still reaches outside
 

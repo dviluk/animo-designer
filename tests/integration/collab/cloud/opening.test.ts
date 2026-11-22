@@ -13,6 +13,9 @@ import { versionListRevision } from '@/app/cloud/versions/history'
 import { useCollabIdentity } from '@/app/collab/identity'
 import { openDocumentRoom, roomById, roomForStore } from '@/app/collab/rooms'
 import { createEditorStore } from '@/app/editor/session'
+import { createMemoryLocalCanvasStore } from '@/app/storage/local-store'
+import { resetLocalCanvasStoreForTests } from '@/app/storage/local-store/store'
+import { createMemoryOutbox, resetOutboxForTests } from '@/app/storage/sync'
 
 import {
   cleanups,
@@ -337,6 +340,129 @@ describe('Cloud document rooms, opening', () => {
       tabUnsaved: grace.hasUnsavedChanges(),
       uploads: uploads.length
     }).toEqual({ roomUnsaved: false, markedChanged: 0, tabUnsaved: false, uploads: 0 })
+  })
+
+  test('an edit made in the same flush as the layers a page load brings counts, is marked changed and is written for upload', async () => {
+    const outbox = createMemoryOutbox()
+    const enqueue = outbox.enqueue
+    const queued: string[] = []
+    outbox.enqueue = (job) => {
+      queued.push(`${job.type} ${job.canvasId}`)
+      return enqueue(job)
+    }
+    resetOutboxForTests(outbox)
+    resetLocalCanvasStoreForTests(createMemoryLocalCanvasStore())
+    cleanups.push(() => {
+      resetOutboxForTests()
+      resetLocalCanvasStoreForTests()
+    })
+    const relay = await startRelay()
+    const documentId = crypto.randomUUID()
+    const grace = await tabReading('the reader worker', await threePageFile())
+    grace.setStorageDocumentSource(
+      { providerId: 'cloud', profileId: 'server', containerId: 'workspace', documentId },
+      'Drafts'
+    )
+    const marked: number[] = []
+    const markDocumentChanged = grace.markDocumentChanged
+    grace.markDocumentChanged = () => {
+      marked.push(marked.length)
+      markDocumentChanged()
+    }
+    const room = openRoom(relay, grace, { documentId, name: 'Grace', uploadNow: async () => true })
+    await until(() => room.session.roomHasDocument())
+    await settle()
+    const before = { roomUnsaved: room.session.saves.unsaved(), markedChanged: marked.length }
+    const [card] = grace.graph.getChildren(pageNamed(grace.graph, 'Cover'))
+    if (!card) throw new Error('Expected the card')
+    // The reader's own scope for a page's layers, then a person's edit, before the batch is written.
+    grace.graph.applyImportedStateDuring(() =>
+      grace.graph.createNode('FRAME', pageNamed(grace.graph, 'Screens'), { name: 'Four' })
+    )
+    grace.graph.updateNode(card.id, { name: 'Card edited' })
+    await until(() => savedLayerNames(relay, documentId).includes('Card edited'))
+    await settle()
+
+    expect({
+      before,
+      roomUnsaved: room.session.saves.unsaved(),
+      markedChanged: marked.length > 0,
+      tabUnsaved: grace.hasUnsavedChanges(),
+      saves: grace.state.autosaveEnabled
+    }).toEqual({
+      before: { roomUnsaved: false, markedChanged: 0 },
+      roomUnsaved: true,
+      markedChanged: true,
+      tabUnsaved: true,
+      saves: true
+    })
+    // The room keeps the edit until its checkpoint, a minute on; a room that stops keeping it hands
+    // it to the tab, which writes it at once.
+    room.stop()
+    await until(() => !grace.hasUnsavedChanges())
+    expect(new Set(queued)).toEqual(new Set([`putCanvas ${documentId}`]))
+  })
+
+  test('an edit made while the room is on its way, with pages loaded meanwhile, counts once the room arrives', async () => {
+    const relay = await startRelay()
+    const documentId = crypto.randomUUID()
+    const file = await threePageFile()
+    const earlier = await tabReading('the reader worker', file)
+    const visit = joinRoom(relay, earlier, { documentId, name: 'Grace' })
+    await until(() => visit.session.roomHasDocument())
+    await showPage(earlier, 'Screens')
+    await showPage(earlier, 'More')
+    await settle()
+    await until(() => savedLayerNames(relay, documentId).includes('Seven'))
+    visit.stop()
+    visit.session.dispose()
+    await forgetSavedCopy(cloudRoomId(documentId))
+
+    const grace = await tabReading('the reader worker', file)
+    grace.setStorageDocumentSource(
+      { providerId: 'cloud', profileId: 'server', containerId: 'workspace', documentId },
+      'Drafts'
+    )
+    const marked: number[] = []
+    const markDocumentChanged = grace.markDocumentChanged
+    grace.markDocumentChanged = () => {
+      marked.push(marked.length)
+      markDocumentChanged()
+    }
+    const held = heldJoin(relay.join(documentId, 'Grace', 'edit', 'user'))
+    const room = openCloudDocumentRoom(grace, {
+      roomId: cloudRoomId(documentId),
+      transport: held.join,
+      permission: 'edit',
+      uploadNow: async () => true
+    })
+    closeAfterTest(room)
+    let synced = false
+    cleanups.push(
+      room.session.onSynced((peerId) => {
+        if (peerId === 'server') synced = true
+      })
+    )
+    await showPage(grace, 'Screens')
+    await showPage(grace, 'More')
+    await settle()
+    const six = grace.graph
+      .getChildren(pageNamed(grace.graph, 'More'))
+      .find((node) => node.name === 'Six')
+    if (!six) throw new Error('Expected Six')
+    grace.graph.updateNode(six.id, { name: 'Six edited' })
+    await settle()
+    held.release()
+    await until(() => synced && room.session.hasDocument.value)
+    await until(() => savedLayerNames(relay, documentId).includes('Six edited'))
+    await settle()
+
+    expect({
+      roomUnsaved: room.session.saves.unsaved(),
+      markedChanged: marked.length > 0,
+      tabUnsaved: grace.hasUnsavedChanges(),
+      saves: grace.state.autosaveEnabled
+    }).toEqual({ roomUnsaved: true, markedChanged: true, tabUnsaved: true, saves: true })
   })
 })
 
