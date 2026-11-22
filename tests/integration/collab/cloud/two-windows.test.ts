@@ -4,20 +4,38 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { initCodec } from '@open-pencil/kiwi/fig/codec'
 import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
+import { errorMessage } from '@open-pencil/std/errors'
 
 import { openCloudDocumentRoom } from '@/app/cloud/rooms/live'
 import { createEditorStore, type EditorStore } from '@/app/editor/session'
+
+import { stopFigReaderWorker } from '#core/kiwi/fig/population/client'
+import { populateFigPage, readerCheckpoint } from '#core/kiwi/fig/session/document-state'
 
 import {
   cleanups,
   closeAfterTest,
   cloudRoomId,
   heldJoin,
+  openRoom,
   runCleanups,
   startRelay,
   until
 } from '#tests/helpers/collab/cloud'
-import { READERS, settle, showPage, tabReading } from '#tests/helpers/collab/component-tabs'
+import {
+  pageNamed,
+  READERS,
+  settle,
+  showPage,
+  tabReading
+} from '#tests/helpers/collab/component-tabs'
+import {
+  layersOn,
+  reopened,
+  savedRecordsNamed,
+  standInReader,
+  storedFile
+} from '#tests/helpers/collab/pages'
 import { testPath } from '#tests/helpers/paths'
 
 afterEach(runCleanups)
@@ -153,5 +171,147 @@ describe('two windows on one design: every layer takes its id from the file alon
         expect(joined).toEqual({ bob: read.bob, ann: read.bob })
       })
     }
+  }
+})
+
+/** Every layer under the named page as a reader builds it, parents first, each by its GUID. */
+async function pageAsTheWorkerSends(file: Uint8Array, name: string, pageId: string) {
+  const read = await reopened(file)
+  const page = read.getPages().find((candidate) => candidate.name === name)
+  if (!page) throw new Error(`Expected ${name}`)
+  const out: SceneNode[] = []
+  const visit = (id: string, parentId: string) => {
+    for (const node of read.getChildren(id)) {
+      out.push({ ...structuredClone(node), parentId })
+      visit(node.id, node.id)
+    }
+  }
+  visit(page.id, pageId)
+  return out
+}
+
+/** Whether the Bar on a page has its main component in the graph; null with no Bar there. */
+function barKeepsItsComponent(graph: SceneGraph, pageName: string): boolean | null {
+  const page = graph.getPages().find((candidate) => candidate.name === pageName)
+  const bar = page && graph.getChildren(page.id).find((node) => node.name === 'Bar')
+  if (!bar) return null
+  return !!bar.componentId && graph.getNode(bar.componentId) !== undefined
+}
+
+const LOAD_ENDINGS = [
+  'answered after this thread read Screens',
+  'stopped with nothing read here',
+  'stopped after this thread read Screens',
+  'stopped after Ann showed Parts and this thread read Screens',
+  'replaced by a quicker switch to Screens, then stopped',
+  'closed while Parts loads'
+] as const
+
+describe('two windows on one design: a page load reaches the graph whole or not at all', () => {
+  for (const ending of LOAD_ENDINGS) {
+    test(`a load of Parts in Bob's reader worker, ${ending}, loses no layer of Parts or Progress in either window, and every save lands`, async () => {
+      const relay = await startRelay()
+      const documentId = crypto.randomUUID()
+      const file = await storedFile({ coverBar: false })
+      const stored = layersOn(await reopened(file), 'Parts')
+      const ann = await tabReading('this thread', file)
+      const annRoom = openRoom(relay, ann, { documentId, name: 'Ann' })
+      await until(() => annRoom.session.roomHasDocument())
+      const bob = await tabReading('the reader worker', file)
+      const checkpoint = readerCheckpoint(bob.graph)
+      if (!checkpoint) throw new Error('Expected the reader’s checkpoint')
+      // The worker gives way to one that answers only as the test says, through the same client.
+      stopFigReaderWorker(bob.graph)
+      const reader = standInReader(bob.graph)
+      const bobRoom = openRoom(relay, bob, { documentId, name: 'Bob' })
+      await until(() => bobRoom.session.hasDocument.value && bobRoom.session.peers.value.length > 0)
+      await settle()
+
+      // Bob shows Parts, which no window has read: the worker sends all of it in one piece.
+      const parts = pageNamed(bob.graph, 'Parts')
+      const showing = showPage(bob, 'Parts')
+      await until(() => reader.requests.length > 0)
+      const request = reader.requests.at(-1)
+      if (!request) throw new Error('Expected a page load')
+      const pieces = await pageAsTheWorkerSends(file, 'Parts', parts)
+      reader.send({ type: 'population-chunk', requestId: request.requestId, created: pieces })
+      await settle()
+      if (ending === 'stopped after Ann showed Parts and this thread read Screens') {
+        await showPage(ann, 'Parts')
+        await settle()
+      }
+      // What each window holds of Parts once the pieces were sent: an ending loses none of it.
+      const held = { bob: layersOn(bob.graph, 'Parts'), ann: layersOn(ann.graph, 'Parts') }
+      if (ending.endsWith('this thread read Screens')) {
+        populateFigPage(bob.graph, pageNamed(bob.graph, 'Screens'))
+      }
+      const switching = ending.startsWith('replaced by') ? showPage(bob, 'Screens') : undefined
+      if (ending === 'answered after this thread read Screens') {
+        reader.send({
+          type: 'population-result',
+          requestId: request.requestId,
+          baseRevision: request.baseRevision,
+          populated: true,
+          checkpoint,
+          delta: {
+            created: [],
+            updated: [
+              [
+                parts,
+                {
+                  childIds: pieces
+                    .filter((layer) => layer.parentId === parts)
+                    .map((layer) => layer.id)
+                }
+              ]
+            ],
+            deleted: [],
+            populatedRootIds: [parts]
+          }
+        })
+      } else if (ending === 'closed while Parts loads') {
+        // As the app closes a tab: its store goes at once, and its room once the tabs change.
+        bob.preparationController.dispose()
+        bob.dispose()
+      } else stopFigReaderWorker(bob.graph)
+      await Promise.allSettled([showing, switching])
+      await settle()
+
+      /**
+       * Whether a window still holds every layer of Parts it held once the pieces were sent, keeps
+       * Screens' Bar on its component, and saves, after one new frame on Cover, a file holding all
+       * of Parts and Progress.
+       */
+      const kept = async (tab: EditorStore, name: string, before: readonly string[]) => {
+        const now = layersOn(tab.graph, 'Parts')
+        tab.graph.createNode('FRAME', pageNamed(tab.graph, 'Cover'), {
+          name,
+          width: 10,
+          height: 10
+        })
+        await settle()
+        let saved: string | boolean
+        try {
+          const bytes = await exportFigFile(tab.graph)
+          const reopenedParts = layersOn(await reopened(bytes), 'Parts')
+          saved =
+            stored.every((layer) => reopenedParts.includes(layer)) &&
+            savedRecordsNamed(bytes, 'Progress') > 0
+        } catch (error) {
+          saved = errorMessage(error)
+        }
+        return {
+          keptItsParts: before.every((layer) => now.includes(layer)),
+          barKeepsItsComponent: barKeepsItsComponent(tab.graph, 'Screens') !== false,
+          saved
+        }
+      }
+      const whole = { keptItsParts: true, barKeepsItsComponent: true, saved: true }
+      const closed = ending === 'closed while Parts loads'
+      expect({
+        bob: closed ? whole : await kept(bob, 'Bob’s frame', held.bob),
+        ann: await kept(ann, 'Ann’s frame', held.ann)
+      }).toEqual({ bob: whole, ann: whole })
+    })
   }
 })

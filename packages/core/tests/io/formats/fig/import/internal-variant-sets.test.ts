@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test'
 
+import { createEditor, type Editor } from '@open-pencil/core'
+import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
+import { parseFigBuffer } from '@open-pencil/fig'
+import { guidToString } from '@open-pencil/kiwi/fig/guid'
+import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
   STATES,
   KINDS,
@@ -11,13 +16,7 @@ import {
   switchState,
   switchToDisabled,
   type LibraryFileOptions
-} from '#core-tests/helpers/fig/library-variants'
-
-import { createEditor, type Editor } from '@open-pencil/core'
-import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
-import { parseFigBuffer } from '@open-pencil/fig'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
-import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+} from '@open-pencil/test-support/fig/library-variants'
 
 import { switchVariant, syncVariantName } from '#core/figma-api/variants'
 import { parseFigFileViaWorker } from '#core/io/formats/fig/read'

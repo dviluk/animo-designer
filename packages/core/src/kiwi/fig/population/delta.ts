@@ -1,6 +1,7 @@
 import { isEqual } from 'es-toolkit/predicate'
 
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import { captureTouchedCheckpoint } from '@open-pencil/scene-graph/checkpoint'
 
 export interface FigPopulationDelta {
   created: Array<[string, SceneNode]>
@@ -145,21 +146,16 @@ function componentsHolding(graph: SceneGraph, ids: Iterable<string>): Set<string
 }
 
 /**
- * A page load applied as it arrives: the worker sends a large page's new layers in pieces, each
- * applied in its own task so the editor keeps responding, then the changes to layers already
- * here. `edited` holds the layers this thread changed after the load began; the load did not see
- * those edits, so they win: fields of an edited layer stay as edited, a layer removed meanwhile
- * keeps the new layers out, and the new layers still join an edited parent.
+ * A page load's new layers, then its changes to layers already here. `edited` holds the layers
+ * this thread changed after the load began; the load did not see those edits, so they win: fields
+ * of an edited layer stay as edited, a layer removed meanwhile keeps the new layers out, and the
+ * new layers still join an edited parent.
  */
-export function beginFigPopulation(graph: SceneGraph) {
+function beginFigPopulation(graph: SceneGraph) {
   const diverged: string[] = []
   const created: string[] = []
   const createdIds = new Set<string>()
   return {
-    /** How many new layers it has added. */
-    get created(): number {
-      return created.length
-    },
     /** Adds new layers, each after its parent. */
     add(nodes: Iterable<SceneNode>): void {
       graph.applyImportedStateDuring(() => {
@@ -211,39 +207,34 @@ export function beginFigPopulation(graph: SceneGraph) {
         )
       })
       return { diverged, staleInstances }
-    },
-    /**
-     * Removes the layers added so far, for a load that will not finish. A layer someone put
-     * inside one of them meanwhile is not the load's: it moves out to the nearest layer that
-     * stays, keeping its place on the canvas, before the load's layer goes.
-     */
-    rollback(): void {
-      graph.applyImportedStateDuring(() => {
-        for (const id of created.toReversed()) {
-          const node = graph.getNode(id)
-          if (!node) continue
-          const parentId = node.parentId
-          for (const childId of node.childIds.filter((childId) => !createdIds.has(childId))) {
-            if (parentId) graph.reparentNode(childId, parentId)
-          }
-          graph.deleteNode(id)
-        }
-      })
-      created.length = 0
-      createdIds.clear()
     }
   }
 }
 
-export type FigPopulation = ReturnType<typeof beginFigPopulation>
-
-/** Applies a whole page load at once; see `beginFigPopulation`. */
+/**
+ * Applies a whole page load in one step, or none of it: an apply that throws part-way is put back
+ * as it was, the layers it deleted and their parents' children too, inside the same buffered
+ * events, so nothing it did reaches a listener, the room among them. The events go out while the
+ * graph still applies imported state, as each step's did. See `beginFigPopulation`.
+ */
 export function applyFigPopulationDelta(
   graph: SceneGraph,
   delta: FigPopulationDelta,
   edited: ReadonlySet<string> = new Set()
 ): FigPopulationRebase {
-  const population = beginFigPopulation(graph)
-  population.add(delta.created.map(([, node]) => node))
-  return population.finish(delta, edited)
+  return graph.applyImportedStateDuring(() =>
+    graph.withBufferedEvents(() => {
+      const checkpoint = captureTouchedCheckpoint(graph)
+      try {
+        const population = beginFigPopulation(graph)
+        population.add(delta.created.map(([, node]) => node))
+        const rebase = population.finish(delta, edited)
+        checkpoint.stop()
+        return rebase
+      } catch (error) {
+        checkpoint.restore()
+        throw error
+      }
+    })
+  )
 }

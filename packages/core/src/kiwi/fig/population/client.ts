@@ -1,4 +1,4 @@
-import type { SceneGraph } from '@open-pencil/scene-graph'
+import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { randomHex } from '@open-pencil/std/random'
 
 import { releaseFigArchive } from '#core/kiwi/fig/session/archive/access'
@@ -10,7 +10,7 @@ import type {
   FigSessionResponse
 } from '#core/kiwi/fig/session/protocol'
 
-import { beginFigPopulation, type FigPopulation, type FigPopulationRebase } from './delta'
+import { applyFigPopulationDelta, type FigPopulationRebase } from './delta'
 import { trackFigGraphEdits } from './edits'
 
 /** The responses this client acts on, taken from the session protocol itself. */
@@ -198,19 +198,20 @@ export function createPopulationWorkerClient(
       revision: number
       startedAt: number
       timeout: ReturnType<typeof setTimeout>
-      /** The page's new layers applied so far, as their pieces arrived. */
-      population: FigPopulation
+      /** The page's new layers the worker has sent so far, kept until its whole answer arrives. */
+      pieces: SceneNode[]
     }
   >()
   let stale = false
   let disposed = false
-  /** Answer every load in flight with null, so its page loads on the main thread instead. */
+  /**
+   * Answer every load in flight with null, so its page loads on the main thread instead, from the
+   * start: none of its pieces reached the graph, so nothing is taken back.
+   */
   const settlePending = () => {
     for (const request of pending.values()) {
       clearTimeout(request.timeout)
       request.abort?.()
-      // The page loads again on the main thread, from the start.
-      applyLoaded(() => request.population.rollback())
       request.resolve(null)
     }
     pending.clear()
@@ -258,11 +259,8 @@ export function createPopulationWorkerClient(
       if (!request) return
       clearTimeout(request.timeout)
       request.timeout = watchForStall()
-      try {
-        applyLoaded(() => request.population.add(result.created))
-      } catch {
-        fail()
-      }
+      // Kept until the whole answer arrives: a load reaches the graph whole or not at all.
+      for (const node of result.created) request.pieces.push(node)
       return
     }
     if (result.type === 'population-progress') {
@@ -279,10 +277,13 @@ export function createPopulationWorkerClient(
     if (stale || result.baseRevision !== request.revision) {
       pending.delete(result.requestId)
       emitTelemetry({ event: 'stale', reason: 'graph-mutation' })
-      applyLoaded(() => request.population.rollback())
       return request.resolve(null)
     }
     const applyStartedAt = performance.now()
+    const created: Array<[string, SceneNode]> = [
+      ...request.pieces.map((node): [string, SceneNode] => [node.id, node]),
+      ...result.delta.created
+    ]
     let rebase: FigPopulationRebase
     try {
       // Edits not sent yet are among those the worker did not see. The load stays pending until
@@ -290,14 +291,13 @@ export function createPopulationWorkerClient(
       edits.flush()
       const edited = edits.changedSince(request.revision)
       pending.delete(result.requestId)
-      rebase = applyLoaded(() => {
-        request.population.add(result.delta.created.map(([, node]) => node))
-        return request.population.finish(result.delta, edited)
-      })
+      // One step: an apply that throws part-way leaves the graph as it was (applyFigPopulationDelta).
+      rebase = applyLoaded(() =>
+        applyFigPopulationDelta(graph, { ...result.delta, created }, edited)
+      )
       if (result.checkpoint) updateReaderRecovery(graph, result.checkpoint)
     } catch {
       pending.delete(result.requestId)
-      applyLoaded(() => request.population.rollback())
       fail()
       return request.resolve(null)
     }
@@ -313,7 +313,7 @@ export function createPopulationWorkerClient(
       event: 'populate',
       durationMs: performance.now() - request.startedAt,
       applyMs: performance.now() - applyStartedAt,
-      created: request.population.created,
+      created: created.length,
       updated: result.delta.updated.length,
       deleted: result.delta.deleted.length
     })
@@ -351,7 +351,7 @@ export function createPopulationWorkerClient(
         revision: baseRevision,
         startedAt: performance.now(),
         timeout: watchForStall(),
-        population: beginFigPopulation(graph)
+        pieces: []
       })
       post(request(requestId, baseRevision))
     })

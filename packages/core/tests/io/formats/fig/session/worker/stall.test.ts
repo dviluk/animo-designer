@@ -63,6 +63,30 @@ test('a page load that stops reporting progress falls back once the stall window
 })
 
 /**
+ * A page load reaches the graph whole or not at all: the pieces the worker sends wait for its
+ * answer, so a load that stalls after sending some has nothing to take back.
+ */
+test('a page load’s pieces wait for its answer, and a stall applies none of them', async () => {
+  jest.useFakeTimers()
+  const { client, graph, page, send, sent } = workerClient()
+  const pending = client.populate(page.id)
+  const source = new SceneGraph()
+  const piece = source.createNode('RECTANGLE', source.getPages()[0].id, { name: 'Piece' })
+  send({
+    type: 'population-chunk',
+    requestId: sent().requestId,
+    created: [{ ...structuredClone(piece), parentId: page.id }]
+  })
+  const whileLoading = graph.getNode(piece.id)
+  jest.advanceTimersByTime(30_000)
+  expect(await pending).toBeNull()
+  expect({ whileLoading, afterTheStall: graph.getNode(piece.id) }).toEqual({
+    whileLoading: undefined,
+    afterTheStall: undefined
+  })
+})
+
+/**
  * The worker has the edits made while it loads a page, so they do not end the load: the page
  * still loads there instead of on the main thread.
  */

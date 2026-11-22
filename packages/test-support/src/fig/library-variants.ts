@@ -113,13 +113,19 @@ export function pageInstance(graph: SceneGraph): SceneNode {
   return instance
 }
 
-export function switchState(editor: Editor, graph: SceneGraph, state: string): SceneNode {
+/** What switching a variant needs of an editor: core's, or the app's store around it. */
+type VariantSwitching = Pick<
+  Editor,
+  'getInstanceComponentPropertyDefinitions' | 'setInstanceComponentProperty'
+>
+
+export function switchState(editor: VariantSwitching, graph: SceneGraph, state: string): SceneNode {
   const instance = pageInstance(graph)
   const [definition] = editor.getInstanceComponentPropertyDefinitions(instance.id)
   editor.setInstanceComponentProperty(instance.id, definition.id, state)
   return pageInstance(graph)
 }
 
-export function switchToDisabled(editor: Editor, graph: SceneGraph): SceneNode {
+export function switchToDisabled(editor: VariantSwitching, graph: SceneGraph): SceneNode {
   return switchState(editor, graph, 'Disabled')
 }

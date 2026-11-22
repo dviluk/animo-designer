@@ -1,15 +1,14 @@
 import { expect, test } from 'bun:test'
 
+import { createEditor } from '@open-pencil/core'
+import type { SceneGraph } from '@open-pencil/scene-graph'
 import {
   libraryVariantFile,
   pageInstance,
   setNamed,
   STATES,
   switchToDisabled
-} from '#core-tests/helpers/fig/library-variants'
-
-import { createEditor } from '@open-pencil/core'
-import type { SceneGraph } from '@open-pencil/scene-graph'
+} from '@open-pencil/test-support/fig/library-variants'
 
 import { parseFigFileViaWorker } from '#core/io/formats/fig/read'
 import {
