@@ -72,7 +72,8 @@ export interface FigSessionResume {
 /**
  * `deleted` gains each checkpointed component whose layer was deleted since, as by another window
  * in a room, with its entry: it stays deleted, no load builds it again, and later checkpoints keep
- * its entry, so a save still writes its records deleted.
+ * its entry, so a save still writes its records deleted. One whose layer comes back is restored
+ * from its entry before the next load (`reviveComponents`).
  */
 function restoreAssemblyState(
   resume: FigSessionResume,
@@ -141,6 +142,19 @@ export function createFigDocumentSession(
     [...contentIds].some((sourceId) => isDeleted(state.componentIds.get(sourceId))) ||
     [...ancestorIds].some((sourceId) => isDeleted(state.sources.get(sourceId)))
   /**
+   * A component the resume found deleted whose layer is back, as an undo or the room brings it
+   * back, is restored from its entry before a load reads it, so its instances find its layers,
+   * and the file's overrides on them, again.
+   */
+  const reviveComponents = (): void => {
+    for (const [id, entry] of deletedComponents) {
+      if (!state.graph.getNode(entry.rootId)) continue
+      const occurrence = archive.reader.readComponent(id, sessionOptions)
+      state.components.set(id, restoreComponentCheckpoint(state.graph, occurrence, entry))
+      deletedComponents.delete(id)
+    }
+  }
+  /**
    * All or none: the components' joint dependencies are checked before any of them is built, and
    * the load is undone when `accept`, run once they are built, throws.
    */
@@ -149,6 +163,7 @@ export function createFigDocumentSession(
     accept: () => void = () => undefined,
     onProgress?: () => void
   ): boolean => {
+    reviveComponents()
     const pending = ids.filter((id) => !state.components.has(id))
     if (pending.length === 0) {
       return true
@@ -249,6 +264,7 @@ export function createFigDocumentSession(
     /** `onProgress` is called as the load advances, so a caller can tell a slow load from a stuck one. */
     loadPage(id: string, onProgress?: () => void): void {
       if (loaded.has(id)) return
+      reviveComponents()
       const reader = archive.reader.selectPages(new Set([id]))
       const { contentIds, ancestorIds } = reader.dependencyClosure
       // On the internal canvas a switch may have built variants of a set before its page loads.

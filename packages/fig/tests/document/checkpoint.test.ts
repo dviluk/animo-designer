@@ -8,7 +8,7 @@ import { materializeInstance } from '#fig/instance-overrides/materialize-instanc
 
 import { createFigDocumentSession, figCheckpointRecords } from '@open-pencil/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { SceneGraph } from '@open-pencil/scene-graph'
+import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import { guid } from '@open-pencil/test-support/fig/guid'
 
 test('checkpoint recovery keeps the effective fill of a swapped instance on a lazy page', async () => {
@@ -121,6 +121,66 @@ test('a resume skips a component deleted since its checkpoint, also inside anoth
   const checkpoint = resumed.checkpoint()
   expect(new Map(checkpoint.components).get('1:2')).toEqual(entry)
   expect(figCheckpointRecords(checkpoint).get('1:2')).toBe(entry.rootId)
+})
+
+test('a component deleted before a resume and brought back by an undo gives an instance on a page loaded later the file’s override', async () => {
+  const records = [
+    { guid: guid(0), type: 'DOCUMENT' },
+    { guid: guid(1), type: 'CANVAS', parentIndex: { guid: guid(0), position: '!' } },
+    { guid: guid(2), type: 'SYMBOL', name: 'Inner', parentIndex: { guid: guid(1), position: '!' } },
+    {
+      guid: guid(3),
+      type: 'TEXT',
+      parentIndex: { guid: guid(2), position: '!' },
+      textData: { characters: 'Default' }
+    },
+    { guid: guid(4), type: 'CANVAS', parentIndex: { guid: guid(0), position: '"' } },
+    {
+      guid: guid(5),
+      type: 'INSTANCE',
+      parentIndex: { guid: guid(4), position: '!' },
+      symbolData: { symbolID: guid(2) }
+    },
+    { guid: guid(6), type: 'CANVAS', parentIndex: { guid: guid(0), position: '#' } },
+    {
+      guid: guid(7),
+      type: 'INSTANCE',
+      parentIndex: { guid: guid(6), position: '!' },
+      symbolData: {
+        symbolID: guid(2),
+        symbolOverrides: [{ guidPath: { guids: [guid(3)] }, textData: { characters: 'Override' } }]
+      }
+    }
+  ] as NodeChange[]
+  const bytes = await figArchiveOf(records)
+  const textOn = (graph: SceneGraph, pageId: string) =>
+    graph.getChildren(graph.getChildren(pageId)[0]?.id ?? '')[0]?.text
+  const fresh = createFigDocumentSession(bytes)
+  fresh.loadPage('1:6')
+  expect(textOn(fresh.graph, '1:6')).toBe('Override')
+
+  const initial = createFigDocumentSession(bytes)
+  initial.loadPage('1:4')
+  const checkpoint = initial.checkpoint()
+  const entry = new Map(checkpoint.components).get('1:2')
+  if (!entry) throw new Error('Missing built component')
+  const { graph } = initial
+  const kept: SceneNode[] = []
+  const keep = (id: string) => {
+    const node = graph.getNode(id)
+    if (!node) return
+    kept.push(structuredClone(node))
+    for (const childId of node.childIds) keep(childId)
+  }
+  keep(entry.rootId)
+  graph.deleteNode(entry.rootId)
+  const resumed = createFigDocumentSession(bytes, {}, { graph, checkpoint })
+  // An undo brings Inner back under its ids, as the editor's history restores a subtree.
+  for (const { parentId, childIds: _childIds, ...node } of kept) {
+    graph.createNode(node.type, parentId ?? '', { ...node, id: node.id })
+  }
+  resumed.loadPage('1:6')
+  expect(textOn(resumed.graph, '1:6')).toBe('Override')
 })
 
 function setup() {
