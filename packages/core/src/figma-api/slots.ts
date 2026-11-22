@@ -70,7 +70,8 @@ export function assertSlotSettings(
 
 /**
  * Ready a move of `childId` into `parentId` the way Figma's appendChild does: the locked part
- * of an instance refuses it, and a slot on either side becomes the instance's own content.
+ * of an instance refuses it, on either side, and a slot on either side becomes the instance's
+ * own content.
  */
 export function prepareSlotMove(
   g: SceneGraph,
@@ -80,6 +81,9 @@ export function prepareSlotMove(
 ): void {
   const sourceParentId = g.getNode(childId)?.parentId
   const source = sourceParentId ? slotScope(g, sourceParentId) : undefined
+  // Its layers come from the component, which an instance keeps in step with it.
+  if (source?.kind === 'locked' && slotScope(g, parentId).kind !== 'locked')
+    throw new Error(`in ${method}: Cannot move node. Node is inside of an instance`)
   prepareSlotInsertion(g, parentId, method)
   if (source?.kind === 'slot') claimSlotContent(g, source)
 }

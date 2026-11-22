@@ -87,6 +87,26 @@ describe('slots', () => {
     expect(Object.values(instance.componentProperties)).toHaveLength(1)
   })
 
+  // An instance's own layers come from its component, so they stay in it, as the editor's own
+  // move keeps them; the component's next edit still reaches the instance.
+  test('appendChild and insertChild refuse to move a layer out of an instance', () => {
+    const { api, component } = setup()
+    component.appendChild(Object.assign(api.createFrame(), { name: 'Locked' }))
+    const instance = component.createInstance()
+    const locked = instance.children.find((child) => child.name === 'Locked')
+    if (!locked) throw new Error('Missing instance layer')
+
+    expect(() => api.currentPage.appendChild(locked)).toThrow(
+      'in appendChild: Cannot move node. Node is inside of an instance'
+    )
+    expect(() => api.currentPage.insertChild(0, locked)).toThrow(
+      'in insertChild: Cannot move node. Node is inside of an instance'
+    )
+    expect(locked.parent?.id).toBe(instance.id)
+    component.appendChild(Object.assign(api.createRectangle(), { name: 'Added' }))
+    expect(instance.children.map((child) => child.name)).toEqual(['Locked', 'Added'])
+  })
+
   // Recorded in live Figma: resetting a main component's slot neither throws nor changes it.
   test('resetSlot on a main component slot keeps its content', () => {
     const { api, component } = setup()
