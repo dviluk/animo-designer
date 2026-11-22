@@ -21,7 +21,7 @@ let port: MessagePort | undefined
 
 /** How often a page load reports that it is still advancing. */
 const PROGRESS_INTERVAL_MS = 1000
-/** New layers per piece of a page load: copying and applying one takes the main thread ~50 ms. */
+/** New layers per piece of a page load, so no one message carries a whole large page. */
 const POPULATION_CHUNK_LAYERS = 1000
 
 function respond(message: FigSessionResponse, transfer: Transferable[] = []): void {
@@ -42,8 +42,8 @@ function populate(request: FigSessionLoadRequest): void {
     request.type === 'populate'
       ? session.populate(request.pageId, progress)
       : session.loadComponents(request.componentIds, progress)
-  // Sent in pieces, so the main thread copies and applies a large page in tasks short enough
-  // for the editor to keep responding between them.
+  // Sent in pieces, each copied to the main thread as it arrives; the client keeps them until the
+  // answer and applies the whole page in one step.
   const { created, ...changes } = result.delta
   for (let start = 0; start < created.length; start += POPULATION_CHUNK_LAYERS) {
     respond({
