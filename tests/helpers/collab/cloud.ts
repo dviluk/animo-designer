@@ -3,6 +3,7 @@ import { initCodec } from '@open-pencil/kiwi/fig/codec'
 import { SceneGraph } from '@open-pencil/scene-graph'
 
 import { openCloudDocumentRoom } from '@/app/cloud/rooms/live'
+import type { CollabRoomTransport, JoinCollabRoom } from '@/app/collab/transport'
 import { createEditorStore, type EditorStore } from '@/app/editor/session'
 
 import { startTestRelay } from '#tests/helpers/collab/relay-server'
@@ -63,6 +64,47 @@ export function joinRoom(
     transport: relay.join(documentId, name, permission, 'user'),
     permission,
     ...options
+  })
+}
+
+/**
+ * `join`, with all the room sends the tab held until `release`, as a room still on its way; what the
+ * tab sends goes out at once.
+ */
+export function heldJoin(join: JoinCollabRoom) {
+  let holding = true
+  const held: (() => void)[] = []
+  return {
+    join: (roomId: string): CollabRoomTransport => {
+      const transport = join(roomId)
+      return {
+        ...transport,
+        makeAction(namespace) {
+          const [send, receive] = transport.makeAction(namespace)
+          return [
+            send,
+            (handler) =>
+              receive((data, peerId) => {
+                if (holding) held.push(() => handler(data, peerId))
+                else handler(data, peerId)
+              })
+          ]
+        }
+      }
+    },
+    release() {
+      holding = false
+      for (const deliver of held.splice(0)) deliver()
+    }
+  }
+}
+
+/** Forgets this device's saved copy of a room, as on a device that never opened it. */
+export async function forgetSavedCopy(roomId: string) {
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(`op-room-${roomId}`)
+    request.onsuccess = () => resolve()
+    request.onerror = () => reject(request.error)
   })
 }
 

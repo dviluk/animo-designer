@@ -3,7 +3,7 @@ export { bindDocumentSync, roomDocumentData, type YDocumentData } from './docume
 export { bindCollabGraphEvents, createYjsGraphSync, registerYjsObservers } from './graph-sync'
 export { decodeNodeFromYjs, syncEncodedNodeToYMap } from './node-codec'
 export type { YRecords } from './records'
-export { trackRoomSaves, type EditCounts, type RoomSaves } from './saves'
+export { STORED_CONTENT, trackRoomSaves, type EditCounts, type RoomSaves } from './saves'
 export {
   claimRoot,
   readPage,

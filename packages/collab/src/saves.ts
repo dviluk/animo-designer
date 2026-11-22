@@ -8,6 +8,13 @@ export type EditCounts = ReadonlyMap<string, number>
 const EDITS_KEY = 'edits'
 const SAVED_KEY = 'saved'
 
+/**
+ * The origin of a write that brings into the room only what the stored document holds, such as the
+ * pages a reader loads once the room has the first and the layout derived from them. A stored
+ * revision already holds it, so it is no edit.
+ */
+export const STORED_CONTENT = Symbol('stored content')
+
 function readCounts(map: Y.Map<unknown>): Map<string, number> {
   const counts = new Map<string, number>()
   for (const [client, value] of map.entries()) {
@@ -36,7 +43,7 @@ export function trackRoomSaves(ydoc: Y.Doc, content: readonly object[]) {
 
   // A count written here is a transaction of its own, which Yjs runs right after this one.
   const countEdit = (transaction: Y.Transaction) => {
-    if (!transaction.local) return
+    if (!transaction.local || transaction.origin === STORED_CONTENT) return
     const changed: ReadonlyMap<object, unknown> = transaction.changedParentTypes
     if (!content.some((type) => changed.has(type))) return
     edits.set(client, (readCounter(edits.get(client)) ?? 0) + 1)

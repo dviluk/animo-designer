@@ -1,10 +1,14 @@
 import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, test } from 'bun:test'
 
+import * as Y from 'yjs'
+
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
+import { initCodec } from '@open-pencil/kiwi/fig/codec'
+import { SceneGraph } from '@open-pencil/scene-graph'
 
 import { accountRoomIdentity } from '@/app/cloud/rooms/identity'
-import { cloudRoomPermissions } from '@/app/cloud/rooms/live'
+import { cloudRoomPermissions, openCloudDocumentRoom } from '@/app/cloud/rooms/live'
 import { versionListRevision } from '@/app/cloud/versions/history'
 import { useCollabIdentity } from '@/app/collab/identity'
 import { openDocumentRoom, roomById, roomForStore } from '@/app/collab/rooms'
@@ -13,14 +17,19 @@ import { createEditorStore } from '@/app/editor/session'
 import {
   cleanups,
   closeAfterTest,
+  cloudRoomId,
+  forgetSavedCopy,
+  heldJoin,
   joinRoom,
   openedCopies,
   openedTwice,
   openRoom,
   runCleanups,
   startRelay,
-  until
+  until,
+  type Relay
 } from '#tests/helpers/collab/cloud'
+import { pageNamed, settle, showPage, tabReading } from '#tests/helpers/collab/component-tabs'
 
 afterEach(runCleanups)
 
@@ -177,4 +186,184 @@ describe('Cloud document rooms, opening', () => {
     expect(updated).toEqual([])
     expect(ada.hasUnsavedChanges()).toBe(false)
   })
+
+  test('a stored document whose other pages load after its room holds it stays saved and uploads nothing', async () => {
+    const relay = await startRelay()
+    const documentId = crypto.randomUUID()
+    // The reader worker reads the first page only, as the app opens a stored document.
+    const grace = await tabReading('the reader worker', await threePageFile())
+    grace.setStorageDocumentSource(
+      { providerId: 'cloud', profileId: 'server', containerId: 'workspace', documentId },
+      'Drafts'
+    )
+    const marked: number[] = []
+    const markDocumentChanged = grace.markDocumentChanged
+    grace.markDocumentChanged = () => {
+      marked.push(marked.length)
+      markDocumentChanged()
+    }
+    const saved: number[] = []
+    grace.saveFigFile = async () => {
+      saved.push(saved.length)
+      return true
+    }
+    const uploads: number[] = []
+    const room = openRoom(relay, grace, {
+      documentId,
+      name: 'Grace',
+      uploadNow: async () => {
+        uploads.push(uploads.length)
+        return true
+      }
+    })
+    await until(() => room.session.roomHasDocument())
+    await showPage(grace, 'Screens')
+    await showPage(grace, 'More')
+    await settle()
+
+    expect(
+      grace.graph.getChildren(pageNamed(grace.graph, 'More')).map((node) => node.name)
+    ).toEqual(['Six', 'Seven'])
+    expect({
+      roomUnsaved: room.session.saves.unsaved(),
+      markedChanged: marked.length,
+      tabUnsaved: grace.hasUnsavedChanges(),
+      saves: saved.length,
+      uploads: uploads.length
+    }).toEqual({ roomUnsaved: false, markedChanged: 0, tabUnsaved: false, saves: 0, uploads: 0 })
+  })
+
+  test('a stored document laid out again after its room holds it, as when its fonts arrive, stays saved and uploads nothing', async () => {
+    const relay = await startRelay()
+    const documentId = crypto.randomUUID()
+    const grace = await tabReading('the reader worker', await threePageFile())
+    grace.setStorageDocumentSource(
+      { providerId: 'cloud', profileId: 'server', containerId: 'workspace', documentId },
+      'Drafts'
+    )
+    const marked: number[] = []
+    const markDocumentChanged = grace.markDocumentChanged
+    grace.markDocumentChanged = () => {
+      marked.push(marked.length)
+      markDocumentChanged()
+    }
+    const uploads: number[] = []
+    const room = openRoom(relay, grace, {
+      documentId,
+      name: 'Grace',
+      uploadNow: async () => {
+        uploads.push(uploads.length)
+        return true
+      }
+    })
+    await until(() => room.session.roomHasDocument())
+    const [card] = grace.graph.getChildren(pageNamed(grace.graph, 'Cover'))
+    if (!card) throw new Error('Expected the card')
+    // The shape of a layout pass once fonts arrive (`editor/fonts/status.ts`): derived from the
+    // document, published as layout.
+    grace.graph.applyDerivedLayoutDuring(() =>
+      grace.graph.withLayoutMutations(() => grace.graph.updateNode(card.id, { width: 44 }))
+    )
+    await settle()
+
+    expect(grace.graph.getNode(card.id)?.width).toBe(44)
+    expect({
+      roomUnsaved: room.session.saves.unsaved(),
+      markedChanged: marked.length,
+      tabUnsaved: grace.hasUnsavedChanges(),
+      uploads: uploads.length
+    }).toEqual({ roomUnsaved: false, markedChanged: 0, tabUnsaved: false, uploads: 0 })
+  })
+
+  test('a stored document reopened while its room is on its way stays saved and uploads nothing', async () => {
+    const relay = await startRelay()
+    const documentId = crypto.randomUUID()
+    const file = await threePageFile()
+    // An earlier visit left the room every page; this device keeps no copy of it.
+    const earlier = await tabReading('the reader worker', file)
+    const visit = joinRoom(relay, earlier, { documentId, name: 'Grace' })
+    await until(() => visit.session.roomHasDocument())
+    await showPage(earlier, 'Screens')
+    await showPage(earlier, 'More')
+    await settle()
+    await until(() => savedLayerNames(relay, documentId).includes('Seven'))
+    visit.stop()
+    visit.session.dispose()
+    await forgetSavedCopy(cloudRoomId(documentId))
+
+    const grace = await tabReading('the reader worker', file)
+    grace.setStorageDocumentSource(
+      { providerId: 'cloud', profileId: 'server', containerId: 'workspace', documentId },
+      'Drafts'
+    )
+    const marked: number[] = []
+    const markDocumentChanged = grace.markDocumentChanged
+    grace.markDocumentChanged = () => {
+      marked.push(marked.length)
+      markDocumentChanged()
+    }
+    const uploads: number[] = []
+    const held = heldJoin(relay.join(documentId, 'Grace', 'edit', 'user'))
+    const room = openCloudDocumentRoom(grace, {
+      roomId: cloudRoomId(documentId),
+      transport: held.join,
+      permission: 'edit',
+      uploadNow: async () => {
+        uploads.push(uploads.length)
+        return true
+      }
+    })
+    closeAfterTest(room)
+    let synced = false
+    cleanups.push(
+      room.session.onSynced((peerId) => {
+        if (peerId === 'server') synced = true
+      })
+    )
+    // The reader loads the other pages before the room's root arrives, so they wait to join it.
+    await showPage(grace, 'Screens')
+    await showPage(grace, 'More')
+    await settle()
+    held.release()
+    await until(() => synced && room.session.hasDocument.value)
+    await settle()
+
+    expect(
+      grace.graph.getChildren(pageNamed(grace.graph, 'More')).map((node) => node.name)
+    ).toEqual(['Six', 'Seven'])
+    expect({
+      roomUnsaved: room.session.saves.unsaved(),
+      markedChanged: marked.length,
+      tabUnsaved: grace.hasUnsavedChanges(),
+      uploads: uploads.length
+    }).toEqual({ roomUnsaved: false, markedChanged: 0, tabUnsaved: false, uploads: 0 })
+  })
 })
+
+/** The names of the layers the relay saved for a document's room. */
+function savedLayerNames(relay: Relay, documentId: string): string[] {
+  const saved = relay.rooms.get(`${documentId}:0`)
+  if (!saved) return []
+  const doc = new Y.Doc()
+  if (saved.snapshot) Y.applyUpdate(doc, saved.snapshot)
+  for (const update of saved.updates) Y.applyUpdate(doc, update)
+  return [...doc.getMap<Y.Map<unknown>>('nodes').values()].map((node) => String(node.get('name')))
+}
+
+/** Cover with one card, Screens with three frames, and More with two, saved as a stored file. */
+async function threePageFile(): Promise<Uint8Array> {
+  await initCodec()
+  const graph = new SceneGraph()
+  const [cover] = graph.getPages()
+  if (!cover) throw new Error('Expected a page')
+  graph.updateNode(cover.id, { name: 'Cover' })
+  graph.createNode('RECTANGLE', cover.id, { name: 'Card', width: 40, height: 40 })
+  const screens = graph.addPage('Screens')
+  for (const name of ['One', 'Two', 'Three']) {
+    graph.createNode('FRAME', screens.id, { name, width: 40, height: 40 })
+  }
+  const more = graph.addPage('More')
+  for (const name of ['Six', 'Seven'])
+    graph.createNode('FRAME', more.id, { name, width: 40, height: 40 })
+  return exportFigFile(graph)
+}

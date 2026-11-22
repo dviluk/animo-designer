@@ -241,6 +241,28 @@ secrets.
   `packages/mcp/tests/server/security.test.ts`, `sessions.test.ts` and `transport.test.ts`, and
   `packages/mcp/README.md`.
 
+## The eighth change: opening a design no longer saves it again
+
+- **What upstream does:** a stored design opened into an empty Cloud room writes its first page to the room. The pages
+  the reader loads after it, and the layout their fonts bring, go to the room as the window's own edits, and the room
+  counts them (`trackRoomSaves`, `packages/collab/src/saves.ts`). The window, seeing an unsaved edit in the room, marks
+  the design changed (`src/app/cloud/rooms/live.ts`), and its saver uploads it within a minute: a new revision with the
+  same design, only its `meta.json` rewritten. A window reopened while its room is on its way does the same when the
+  pages it loaded meanwhile join the room.
+- **Why we change it:** every open of a design added a revision with nothing changed.
+- **What it does:** the graph's sync writes what the stored design brings, a page the reader loads and the layout
+  derived from it, under the origin `STORED_CONTENT`, which the room doesn't count. That is the document session's own
+  test of an edit (`isEdit`), so the room and the window agree on what changed. A real edit counts as before. Pages
+  loaded before the room's copy arrives wait for it, and then count only when a real edit is among them.
+- **The limits:** it changes what the room counts, not what it holds. The loaded pages are still written to the room, so
+  a room is still many times its design. A window that follows a room another window has edited can still write its
+  file's values over that edit, or show a page's layers twice.
+- **The setting:** none; this is a fix. If upstream fixes it, take theirs and drop this change.
+- **The files:** `packages/collab/src/graph-sync.ts` (`isTakingStoredContent`, and what is held back),
+  `packages/collab/src/saves.ts` (`STORED_CONTENT`), `packages/collab/src/index.ts`,
+  `tests/integration/collab/cloud/opening.test.ts` (three cases), and `tests/helpers/collab/cloud.ts` (`heldJoin`,
+  `forgetSavedCopy`).
+
 ## What still reaches outside
 
 With the first three settings set, the served editor still makes these requests:

@@ -7,6 +7,7 @@ import { layerImageHashes } from '@open-pencil/scene-graph/transfer'
 
 import type { CollabEditor } from './editor'
 import { decodeNodeFromYjs, DOCUMENT_NODE_FIELDS, syncEncodedNodeToYMap } from './node-codec'
+import { STORED_CONTENT } from './saves'
 import {
   claimRoot,
   markTreeFormat,
@@ -38,7 +39,7 @@ type GraphBindingOptions = {
   getYdoc: () => Y.Doc | null
   getYnodes: () => YNodes | null
   getSuppressGraphSync: () => boolean
-  syncLocalEdit: (edit: LocalEdit) => void
+  syncLocalEdit: (edit: LocalEdit, stored?: boolean) => void
 }
 
 type YjsObserverOptions = {
@@ -72,6 +73,15 @@ function logCollabSyncError(context: string, error: unknown) {
 }
 
 /**
+ * Whether the graph is taking in what the stored document holds, as the document's formats tell an
+ * edit apart (`isEdit` in `@open-pencil/fig`'s document session): a page a reader loads, and the
+ * layout derived from it, such as when its fonts arrive.
+ */
+function isTakingStoredContent(graph: SceneGraph): boolean {
+  return graph.isApplyingImportedState || graph.isApplyingDerivedLayout
+}
+
+/**
  * Collects the graph events of one edit and syncs them once, after the edit, in one Yjs
  * transaction, so a move writes its parent entry and order key against the final layer order.
  */
@@ -83,19 +93,24 @@ export function bindCollabGraphEvents({
   syncLocalEdit
 }: GraphBindingOptions) {
   let edit = createLocalEdit()
+  /** Whether all `edit` holds is the stored document's; one edit among it makes it all count. */
+  let stored = true
   let bound = true
 
   function record(update: (pending: LocalEdit) => void) {
     // A read-only document makes no edits of its own; what changes it is the room's.
     if (editor.isReadOnly() || getSuppressGraphSync() || !getYdoc() || !getYnodes()) return
     if (isLocalEditEmpty(edit)) queueMicrotask(flush)
+    if (!isTakingStoredContent(editor.graph)) stored = false
     update(edit)
   }
 
   function flush() {
     const pending = edit
+    const pendingStored = stored
     edit = createLocalEdit()
-    if (bound && getYdoc() && getYnodes()) syncLocalEdit(pending)
+    stored = true
+    if (bound && getYdoc() && getYnodes()) syncLocalEdit(pending, pendingStored)
   }
 
   const unbinds = [
@@ -196,6 +211,8 @@ export function createYjsGraphSync({
   let shared: SharedTree | null = null
   /** Edits made before this peer knew the room's root, which the room did not take. */
   let heldBack = createLocalEdit()
+  /** What the stored document brought meanwhile, such as pages a reader loaded: no edit. */
+  let heldBackStored = createLocalEdit()
 
   function sharedTreeOf(ydoc: Y.Doc): SharedTree {
     if (shared?.ydoc !== ydoc) {
@@ -227,14 +244,18 @@ export function createYjsGraphSync({
     }
   }
 
-  /** Writes one local edit: changed layers' fields, deletions, and where layers now sit. */
-  function syncLocalEdit(edit: LocalEdit) {
+  /**
+   * Writes one local edit: changed layers' fields, deletions, and where layers now sit. `stored`
+   * writes what the stored document holds, which the room's saves do not count as an edit.
+   */
+  function syncLocalEdit(edit: LocalEdit, stored = false) {
     const graph = getEditor().graph
     const ydoc = getYdoc()
     const ynodes = getYnodes()
     if (!ydoc || !ynodes) return
     const tree = sharedTreeOf(ydoc)
-    if (tree.rootId === null) mergeLocalEdit(heldBack, edit)
+    if (tree.rootId === null) mergeLocalEdit(stored ? heldBackStored : heldBack, edit)
+    const origin = stored ? STORED_CONTENT : null
     setSuppressYjsEvents(true)
     try {
       ydoc.transact(() => {
@@ -252,7 +273,7 @@ export function createYjsGraphSync({
         for (const id of edit.changed) writeNode(graph, ynodes, id)
         for (const id of edit.placed) if (!ynodes.has(id)) writeNode(graph, ynodes, id)
         writeLocalPlacement(tree, graph, ynodes, ydoc.getMap('meta'), edit)
-      })
+      }, origin)
     } catch (error) {
       logCollabSyncError('Failed to sync local edit', error)
     } finally {
@@ -298,6 +319,7 @@ export function createYjsGraphSync({
         markTreeFormat(ydoc.getMap('meta'))
       })
       heldBack = createLocalEdit()
+      heldBackStored = createLocalEdit()
       recordLocalLayers(sharedTreeOf(ydoc), ynodes, ydoc.getMap('meta'), ynodes.keys())
     } catch (error) {
       logCollabSyncError('Failed to sync document', error)
@@ -367,16 +389,21 @@ export function createYjsGraphSync({
   /**
    * Writes the edits made before the room's root was known, once this peer's document follows
    * that root, as a stored document's tab does: what was drawn while the room loaded joins it.
+   * What the stored document brought meanwhile goes with them, and counts only beside an edit.
    */
   function syncHeldBackEdits() {
     const ydoc = getYdoc()
     const rootId = ydoc ? readRoot(ydoc.getMap('meta')) : undefined
-    if (!ydoc || rootId === undefined || isLocalEditEmpty(heldBack)) return
+    if (!ydoc || rootId === undefined) return
+    if (isLocalEditEmpty(heldBack) && isLocalEditEmpty(heldBackStored)) return
     const tree = sharedTreeOf(ydoc)
     if (tree.rootId === null) tree.setRoot(rootId)
     const edit = heldBack
+    const stored = isLocalEditEmpty(edit)
+    mergeLocalEdit(edit, heldBackStored)
     heldBack = createLocalEdit()
-    syncLocalEdit(edit)
+    heldBackStored = createLocalEdit()
+    syncLocalEdit(edit, stored)
   }
 
   /**
