@@ -20,6 +20,7 @@ import {
   type DocumentAssemblyOptions
 } from './materialize'
 import { createArchiveDocumentReader, type createDocumentReader } from './read'
+import { fileUnits, type FileUnits } from './units'
 
 export interface FigSessionCheckpoint {
   /** Continuation of the import's counter ids, including ids consumed then deleted. */
@@ -119,6 +120,7 @@ export function createFigDocumentSession(
   const loaded = new Set<string>(resume?.checkpoint.loadedPageIds)
   const edits = watchGraphEdits(state.graph, resume !== undefined)
   let recordInfo: FigArchiveRecordInfo | undefined
+  let units: FileUnits | undefined
   const savedVariants = createSavedVariants({
     sets: () => archive.reader.componentSetVariants,
     layerOf: () => state.sources,
@@ -187,6 +189,11 @@ export function createFigDocumentSession(
     },
     layerOf(sourceId: string): string | undefined {
       return state.sources.get(sourceId)
+    },
+    /** Which unit each stored layer of the file is in, and the units each unit hangs from. */
+    units(): FileUnits {
+      units ??= fileUnits(archive.reader)
+      return units
     },
     /**
      * Build components the pages left out, such as variants no instance uses, with what they

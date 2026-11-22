@@ -16,4 +16,5 @@ export {
   readerDiagnostics
 } from '#core/kiwi/fig/session/document-state'
 export { buildFontDigestMap } from '#core/kiwi/fig/node-change/font/digests'
-export { stopFigReaderWorker } from '#core/kiwi/fig/population/client'
+export { buildFigUnit, stopFigReaderWorker } from '#core/kiwi/fig/population/client'
+export type { FigUnitBuild } from '#core/kiwi/fig/units/build'

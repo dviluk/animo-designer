@@ -11,6 +11,7 @@ import type { ParseFigFileOptions } from '#core/io/formats/fig/read'
 import type { SerializedSceneGraph } from '#core/kiwi/fig/parse/transfer'
 import type { FigPopulationDelta } from '#core/kiwi/fig/population/delta'
 import type { FigGraphEdits } from '#core/kiwi/fig/population/edits'
+import type { FigUnitBuild } from '#core/kiwi/fig/units/build'
 
 export interface FigSessionOpenRequest {
   type: 'open'
@@ -78,6 +79,14 @@ export interface FigSessionPatchArchiveRequest {
   port: MessagePort
 }
 
+/** Build one unit of the file from its bytes alone, in a session of its own. */
+export interface FigSessionBuildUnitRequest {
+  type: 'build-unit'
+  requestId: string
+  /** The unit's key, as `fileUnits` gives it. */
+  key: string
+}
+
 /** Loading a page failed: stop loading pages there, keep serving the archive. */
 export interface FigSessionRetireRequest {
   type: 'retire'
@@ -101,6 +110,7 @@ export type FigSessionRequest =
   | FigSessionComponentPagesRequest
   | FigSessionRecordPagesRequest
   | FigSessionPatchArchiveRequest
+  | FigSessionBuildUnitRequest
   | FigSessionRetireRequest
   | FigSessionCancelRequest
   | FigSessionDisposeRequest
@@ -140,4 +150,6 @@ export type FigSessionResponse =
   /** The archive is patched and streaming on the request's port. */
   | { type: 'patch-archive-result'; requestId: string }
   | { type: 'archive-error'; requestId: string; error: string }
+  | { type: 'build-unit-result'; requestId: string; unit: FigUnitBuild }
+  | { type: 'build-unit-error'; requestId: string; error: string }
   | { type: 'disposed' }

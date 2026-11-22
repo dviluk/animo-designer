@@ -6,12 +6,14 @@ import { applyFigGraphEdits } from '#core/kiwi/fig/population/edits'
 import { createFigArchiveOperations } from '#core/kiwi/fig/session/archive/access'
 import { sendStream } from '#core/kiwi/fig/session/port-stream'
 import type {
+  FigSessionBuildUnitRequest,
   FigSessionLoadRequest,
   FigSessionOpenRequest,
   FigSessionRequest,
   FigSessionResponse
 } from '#core/kiwi/fig/session/protocol'
 import { openReaderSession } from '#core/kiwi/fig/session/reader'
+import { buildFigUnitFromFile } from '#core/kiwi/fig/units/build'
 
 let session: ReturnType<typeof openReaderSession> | undefined
 let archive: ReturnType<typeof createFigArchiveOperations> | undefined
@@ -60,6 +62,20 @@ function populate(request: FigSessionLoadRequest): void {
   })
 }
 
+/** A unit, built from the archive this worker keeps, so it can after page loading retires. */
+function buildUnit({ requestId, key }: FigSessionBuildUnitRequest): void {
+  try {
+    if (!archive) throw new Error('FIG session has no original archive')
+    respond({
+      type: 'build-unit-result',
+      requestId,
+      unit: buildFigUnitFromFile(archive.original().buffer, key)
+    })
+  } catch (error) {
+    respond({ type: 'build-unit-error', requestId, error: errorMessage(error) })
+  }
+}
+
 type ArchiveRequest = Extract<
   FigSessionRequest,
   {
@@ -105,6 +121,10 @@ function handleRequest(request: FigSessionRequest): void {
       request.type === 'patch-archive'
     ) {
       void answerArchiveRequest(request)
+      return
+    }
+    if (request.type === 'build-unit') {
+      buildUnit(request)
       return
     }
     if (request.type === 'dispose') {
