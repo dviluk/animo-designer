@@ -315,3 +315,50 @@ describe('two windows on one design: a page load reaches the graph whole or not 
     })
   }
 })
+
+describe('two windows on one design: a component the room deleted stays deleted when a resume goes on', () => {
+  test('Ann deletes the Progress component Bob’s worker built, then Bob’s reader worker stops: Bob shows Parts and Cover, and Progress stays deleted', async () => {
+    const relay = await startRelay()
+    const documentId = crypto.randomUUID()
+    const file = await storedFile({ coverBar: false })
+    const ann = await tabReading('this thread', file)
+    const annRoom = openRoom(relay, ann, { documentId, name: 'Ann' })
+    await until(() => annRoom.session.roomHasDocument())
+    const bob = await tabReading('the reader worker', file)
+    const bobRoom = openRoom(relay, bob, { documentId, name: 'Bob' })
+    await until(() => bobRoom.session.hasDocument.value && bobRoom.session.peers.value.length > 0)
+    // Bob shows Screens: his worker builds Progress for its Bar, and the room brings it to Ann.
+    await showPage(bob, 'Screens')
+    await settle()
+    const progressIn = (graph: SceneGraph) =>
+      [...graph.getAllNodes()].filter(
+        (node) => node.type === 'COMPONENT' && node.name === 'Progress'
+      )
+    await until(() => progressIn(ann.graph).length > 0)
+    for (const progress of progressIn(ann.graph)) ann.graph.deleteNode(progress.id)
+    await until(() => progressIn(bob.graph).length === 0)
+    await settle()
+
+    // The worker's checkpoint still names Progress; every load from here resumes from it.
+    stopFigReaderWorker(bob.graph)
+    const shown: Record<string, string> = {}
+    for (const name of ['Parts', 'Cover']) {
+      try {
+        await showPage(bob, name)
+        shown[name] = 'shown'
+      } catch (error) {
+        shown[name] = errorMessage(error)
+      }
+    }
+    await settle()
+    expect({
+      shown,
+      parts: layersOn(bob.graph, 'Parts'),
+      progress: { bob: progressIn(bob.graph).length, ann: progressIn(ann.graph).length }
+    }).toEqual({
+      shown: { Parts: 'shown', Cover: 'shown' },
+      parts: ['Notes'],
+      progress: { bob: 0, ann: 0 }
+    })
+  })
+})

@@ -6,6 +6,7 @@ import type { MaterializedComponentOccurrence } from '../instance-overrides/sour
 import { figArchiveRecordInfo, type FigArchiveRecordInfo } from '../record-patch'
 import {
   checkpointComponent,
+  deletedComponentOccurrence,
   restoreComponentCheckpoint,
   type ComponentCheckpoint
 } from './component/checkpoint'
@@ -66,15 +67,27 @@ export interface FigSessionResume {
   checkpoint: FigSessionCheckpoint
 }
 
+/**
+ * `deleted` gains each checkpointed component whose layer was deleted since, as by another window
+ * in a room, with its entry: it stays deleted, no load builds it again, and later checkpoints keep
+ * its entry, so a save still writes its records deleted.
+ */
 function restoreAssemblyState(
   resume: FigSessionResume,
   reader: ReturnType<typeof createDocumentReader>,
-  options: DocumentAssemblyOptions
+  options: DocumentAssemblyOptions,
+  deleted: Map<string, ComponentCheckpoint>
 ): AssemblyState {
   const { graph, checkpoint } = resume
   const components = new Map<string, MaterializedComponentOccurrence>()
   for (const [id, entry] of checkpoint.components) {
-    components.set(id, restoreComponentCheckpoint(graph, reader.readComponent(id, options), entry))
+    const occurrence = reader.readComponent(id, options)
+    if (graph.getNode(entry.rootId)) {
+      components.set(id, restoreComponentCheckpoint(graph, occurrence, entry))
+      continue
+    }
+    components.set(id, deletedComponentOccurrence(occurrence, entry))
+    deleted.set(id, entry)
   }
   return {
     graph,
@@ -95,8 +108,9 @@ export function createFigDocumentSession(
 ) {
   const archive = createArchiveDocumentReader(bytes, new Set())
   const sessionOptions = withArchiveImages(options, archive.images)
+  const deletedComponents = new Map<string, ComponentCheckpoint>()
   const state: AssemblyState = resume
-    ? restoreAssemblyState(resume, archive.reader, sessionOptions)
+    ? restoreAssemblyState(resume, archive.reader, sessionOptions, deletedComponents)
     : materializeReader(archive.reader, archive.blobs, sessionOptions)
   state.graph.figKiwiVersion = archive.figKiwiVersion
   // A resumed session runs on the open graph, whose kind may have changed since it was read.
@@ -158,7 +172,7 @@ export function createFigDocumentSession(
         loadedPageIds: [...loaded],
         components: [...state.components].map(([id, component]) => [
           id,
-          checkpointComponent(component)
+          deletedComponents.get(id) ?? checkpointComponent(component)
         ]),
         savedVariants: savedVariants.bySetLayer(),
         droppedRecordIds: uniq([

@@ -6,7 +6,7 @@ import { checkpointComponent, restoreComponentCheckpoint } from '#fig/document/c
 import { interpretComponent } from '#fig/instance-overrides/interpret'
 import { materializeInstance } from '#fig/instance-overrides/materialize-instance'
 
-import { createFigDocumentSession } from '@open-pencil/fig'
+import { createFigDocumentSession, figCheckpointRecords } from '@open-pencil/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import { guid } from '@open-pencil/test-support/fig/guid'
@@ -65,6 +65,62 @@ test('checkpoint recovery keeps the effective fill of a swapped instance on a la
   const root = recovered.graph.getNode(new Map(recovered.checkpoint().sources).get('1:6') ?? '')
   if (!root) throw new Error('Missing recovered instance')
   expect(recovered.graph.getChildren(root.id)[0].fills[0].color.g).toBe(1)
+})
+
+/**
+ * Inner, with a rectangle, and Outer, holding an Inner, on page 1:1; an Outer on 1:4 and a frame on
+ * 1:6. A session builds both components for 1:4, then another window in the room deletes Inner
+ * after the checkpoint was taken.
+ */
+async function innerDeletedAfterItsCheckpoint() {
+  const records: NodeChange[] = [
+    { guid: guid(0), type: 'DOCUMENT' },
+    { guid: guid(1), type: 'CANVAS', parentIndex: { guid: guid(0), position: '!' } },
+    { guid: guid(2), type: 'SYMBOL', name: 'Inner', parentIndex: { guid: guid(1), position: '!' } },
+    { guid: guid(3), type: 'RECTANGLE', parentIndex: { guid: guid(2), position: '!' } },
+    { guid: guid(8), type: 'SYMBOL', name: 'Outer', parentIndex: { guid: guid(1), position: '"' } },
+    {
+      guid: guid(9),
+      type: 'INSTANCE',
+      parentIndex: { guid: guid(8), position: '!' },
+      symbolData: { symbolID: guid(2) }
+    },
+    { guid: guid(4), type: 'CANVAS', parentIndex: { guid: guid(0), position: '"' } },
+    {
+      guid: guid(5),
+      type: 'INSTANCE',
+      parentIndex: { guid: guid(4), position: '!' },
+      symbolData: { symbolID: guid(8) }
+    },
+    { guid: guid(6), type: 'CANVAS', parentIndex: { guid: guid(0), position: '#' } },
+    { guid: guid(7), type: 'FRAME', parentIndex: { guid: guid(6), position: '!' } }
+  ]
+  const bytes = await figArchiveOf(records)
+  const initial = createFigDocumentSession(bytes)
+  initial.loadPage('1:4')
+  const checkpoint = initial.checkpoint()
+  const entry = new Map(checkpoint.components).get('1:2')
+  if (!entry) throw new Error('Missing built component')
+  initial.graph.deleteNode(entry.rootId)
+  const resumed = createFigDocumentSession(bytes, {}, { graph: initial.graph, checkpoint })
+  return { resumed, entry }
+}
+
+const componentsNamed = (graph: SceneGraph, name: string) =>
+  [...graph.getAllNodes()].filter((node) => node.type === 'COMPONENT' && node.name === name)
+
+test('a resume skips a component deleted since its checkpoint, also inside another, and no load builds it again', async () => {
+  const { resumed, entry } = await innerDeletedAfterItsCheckpoint()
+  // Page 1:1 holds Inner's record and Outer, whose Inner answers to the deleted component.
+  resumed.loadPage('1:1')
+  resumed.loadPage('1:6')
+  expect(componentsNamed(resumed.graph, 'Inner')).toEqual([])
+  expect(componentsNamed(resumed.graph, 'Outer')).toHaveLength(1)
+  expect(resumed.loadedPageIds).toEqual(new Set(['1:4', '1:1', '1:6']))
+  // A save still maps Inner's records to its deleted layers, so it writes them deleted.
+  const checkpoint = resumed.checkpoint()
+  expect(new Map(checkpoint.components).get('1:2')).toEqual(entry)
+  expect(figCheckpointRecords(checkpoint).get('1:2')).toBe(entry.rootId)
 })
 
 function setup() {

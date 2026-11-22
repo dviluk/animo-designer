@@ -2,6 +2,7 @@ import type { InstanceOccurrence } from '#fig/instance-overrides/occurrence/type
 import type { MaterializedComponentOccurrence } from '#fig/instance-overrides/source-children'
 
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import { createDefaultNode } from '@open-pencil/scene-graph/node-defaults'
 
 export interface ComponentCheckpoint {
   rootId: string
@@ -28,6 +29,19 @@ export function checkpointComponent(
   }
   visit(component.occurrence, [])
   return { rootId: component.materialized.root.id, nodes }
+}
+
+/**
+ * A component whose layer was deleted since its checkpoint, as a live session holds one it built:
+ * its occurrence, which the trees nesting it walk, and none of its layers, so each copy of it is
+ * left out. Its root stands for the deleted layer and is never in the graph.
+ */
+export function deletedComponentOccurrence(
+  occurrence: InstanceOccurrence,
+  checkpoint: ComponentCheckpoint
+): MaterializedComponentOccurrence {
+  const root = createDefaultNode(() => checkpoint.rootId, 'COMPONENT')
+  return { occurrence, materialized: { root, nodes: new Map() } }
 }
 
 export function restoreComponentCheckpoint(
