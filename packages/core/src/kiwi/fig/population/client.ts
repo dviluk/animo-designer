@@ -11,7 +11,7 @@ import type {
 } from '#core/kiwi/fig/session/protocol'
 import { buildFigUnitFromFile, type FigUnitBuild } from '#core/kiwi/fig/units/build'
 
-import { applyFigPopulationDelta, type FigPopulationRebase } from './delta'
+import { applyFigPopulationDelta, type FigPopulationApplied } from './delta'
 import { trackFigGraphEdits } from './edits'
 
 /** The responses this client acts on, taken from the session protocol itself. */
@@ -223,6 +223,8 @@ export function createPopulationWorkerClient(
     string,
     {
       resolve: (value: boolean | null) => void
+      /** For a load that reached the graph but could not be announced, or finished, whole. */
+      reject: (error: unknown) => void
       abort?: () => void
       revision: number
       startedAt: number
@@ -324,15 +326,16 @@ export function createPopulationWorkerClient(
       ...request.pieces.map((node): [string, SceneNode] => [node.id, node]),
       ...result.delta.created
     ]
-    let rebase: FigPopulationRebase
+    let applied: FigPopulationApplied
     try {
       // Edits not sent yet are among those the worker did not see. The load stays pending until
       // they are read, so sending them keeps the batches it needs.
       edits.flush()
       const edited = edits.changedSince(request.revision)
       pending.delete(result.requestId)
-      // One step: an apply that throws part-way leaves the graph as it was (applyFigPopulationDelta).
-      rebase = applyLoaded(() =>
+      // One step: an apply that throws part-way leaves the graph as it was, and one whose
+      // listener threw after it landed is loaded all the same (applyFigPopulationDelta).
+      applied = applyLoaded(() =>
         applyFigPopulationDelta(graph, { ...result.delta, created }, edited)
       )
       if (result.checkpoint) updateReaderRecovery(graph, result.checkpoint)
@@ -341,14 +344,22 @@ export function createPopulationWorkerClient(
       fail()
       return request.resolve(null)
     }
+    const { rebase, deliveryError } = applied
     forgetSettledEdits(edits.revision)
     // The worker built what it sent without the edits made meanwhile; it takes this thread's
     // state where they met, and the instances it built from components edited since.
     edits.send(rebase.diverged)
-    graph.runOutsideEdits(() => {
-      for (const id of rebase.staleInstances) graph.syncInstance(id)
-    })
-    request.resolve(result.populated)
+    try {
+      graph.runOutsideEdits(() => {
+        for (const id of rebase.staleInstances) graph.syncInstance(id)
+      })
+    } catch (error) {
+      return request.reject(error)
+    }
+    // The page is loaded either way; a listener's error reaches the caller as a load here
+    // reports it (`CommittedGraphEventError`), so nothing loads the page again.
+    if (deliveryError) request.reject(deliveryError)
+    else request.resolve(result.populated)
     emitTelemetry({
       event: 'populate',
       durationMs: performance.now() - request.startedAt,
@@ -387,6 +398,7 @@ export function createPopulationWorkerClient(
       signal?.addEventListener('abort', abort, { once: true })
       pending.set(requestId, {
         resolve,
+        reject,
         abort: () => signal?.removeEventListener('abort', abort),
         revision: baseRevision,
         startedAt: performance.now(),

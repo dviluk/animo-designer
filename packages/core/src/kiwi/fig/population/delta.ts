@@ -1,6 +1,6 @@
 import { isEqual } from 'es-toolkit/predicate'
 
-import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import { CommittedGraphEventError, type SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import { captureTouchedCheckpoint } from '@open-pencil/scene-graph/checkpoint'
 
 export interface FigPopulationDelta {
@@ -211,6 +211,16 @@ function beginFigPopulation(graph: SceneGraph) {
   }
 }
 
+/** A page load that reached the graph. */
+export interface FigPopulationApplied {
+  rebase: FigPopulationRebase
+  /**
+   * Set when a listener threw while the load was announced: its layers are in all the same, so
+   * the page is loaded and must never load again as if the graph had rolled back.
+   */
+  deliveryError?: CommittedGraphEventError
+}
+
 /**
  * Applies a whole page load in one step, or none of it: an apply that throws part-way is put back
  * as it was, the layers it deleted and their parents' children too, inside the same buffered
@@ -221,20 +231,28 @@ export function applyFigPopulationDelta(
   graph: SceneGraph,
   delta: FigPopulationDelta,
   edited: ReadonlySet<string> = new Set()
-): FigPopulationRebase {
-  return graph.applyImportedStateDuring(() =>
-    graph.withBufferedEvents(() => {
-      const checkpoint = captureTouchedCheckpoint(graph)
-      try {
-        const population = beginFigPopulation(graph)
-        population.add(delta.created.map(([, node]) => node))
-        const rebase = population.finish(delta, edited)
-        checkpoint.stop()
-        return rebase
-      } catch (error) {
-        checkpoint.restore()
-        throw error
-      }
-    })
-  )
+): FigPopulationApplied {
+  const applied: { rebase?: FigPopulationRebase } = {}
+  try {
+    const rebase = graph.applyImportedStateDuring(() =>
+      graph.withBufferedEvents(() => {
+        const checkpoint = captureTouchedCheckpoint(graph)
+        try {
+          const population = beginFigPopulation(graph)
+          population.add(delta.created.map(([, node]) => node))
+          const finished = population.finish(delta, edited)
+          checkpoint.stop()
+          applied.rebase = finished
+          return finished
+        } catch (error) {
+          checkpoint.restore()
+          throw error
+        }
+      })
+    )
+    return { rebase }
+  } catch (error) {
+    if (!(error instanceof CommittedGraphEventError) || !applied.rebase) throw error
+    return { rebase: applied.rebase, deliveryError: error }
+  }
 }

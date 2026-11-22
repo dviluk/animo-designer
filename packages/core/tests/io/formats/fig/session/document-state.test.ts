@@ -5,7 +5,7 @@ import { failingPopulationWorker, populationPort } from '#core-tests/helpers/fig
 import { createEditor } from '@open-pencil/core'
 import { exportFigFile } from '@open-pencil/core/io/formats/fig'
 import { initCodec } from '@open-pencil/kiwi/fig/codec'
-import { SceneGraph } from '@open-pencil/scene-graph'
+import { CommittedGraphEventError, SceneGraph } from '@open-pencil/scene-graph'
 
 import { serializeSceneGraph, deserializeSceneGraph } from '#core/kiwi/fig/parse/transfer'
 import {
@@ -15,6 +15,7 @@ import {
 } from '#core/kiwi/fig/population/client'
 import { applyFigPopulationDelta } from '#core/kiwi/fig/population/delta'
 import {
+  isReaderPagePending,
   registerReaderRecovery,
   updateReaderRecovery,
   recoverReaderPage
@@ -49,6 +50,63 @@ test('rejected worker response cannot mark an unloaded page loaded in recovery',
     expect(graph.getChildren(pageId)[0].name).toBe('Second node')
     expect(graph.getNode(graph.rootId)?.name).toBe('Edited locally')
   } finally {
+    client.terminate()
+    releaseFigPopulationWorker(graph)
+  }
+})
+
+test('a worker load whose layers landed before a listener threw is loaded once, and its worker keeps loading', async () => {
+  await initCodec()
+  const source = new SceneGraph()
+  source.createNode('RECTANGLE', source.getPages()[0].id, { name: 'First' })
+  source.createNode('RECTANGLE', source.addPage('Second').id, { name: 'Second node' })
+  source.createNode('RECTANGLE', source.addPage('Third').id, { name: 'Third node' })
+  const bytes = await exportFigFile(source)
+  const backend = openReaderSession(bytes.buffer as ArrayBuffer, 'first-page')
+  const graph = deserializeSceneGraph(serializeSceneGraph(backend.graph))
+  registerReaderRecovery(graph, bytes.buffer as ArrayBuffer, structuredClone(backend.checkpoint()))
+  const worker = populationPort()
+  const client = createPopulationWorkerClient(graph, worker.worker, worker.port)
+  const [, second, third] = graph.getPages()
+  let failing = true
+  const unsubscribe = graph.onNodeEvents({
+    created: () => {
+      if (!failing) return
+      failing = false
+      throw new Error('Listener failure')
+    }
+  })
+  try {
+    const pending = client.populate(second.id)
+    const { requestId, baseRevision } = worker.request()
+    worker.send({
+      type: 'population-result',
+      requestId,
+      baseRevision,
+      ...structuredClone(backend.populate(second.id))
+    })
+    const outcome = await pending.catch((error: unknown) => error)
+    // What the editor does with a load the worker could not make (pages.ts): it loads it here.
+    if (outcome === null && isReaderPagePending(graph, second.id)) {
+      recoverReaderPage(graph, second.id)
+    }
+    expect(graph.getChildren(second.id).map((node) => node.name)).toEqual(['Second node'])
+    expect(outcome).toBeInstanceOf(CommittedGraphEventError)
+    expect(isReaderPagePending(graph, second.id)).toBe(false)
+    const next = client.populate(third.id)
+    expect(worker.request().pageId).toBe(third.id)
+    expect(worker.terminated()).toBe(false)
+    const following = worker.request()
+    worker.send({
+      type: 'population-result',
+      requestId: following.requestId,
+      baseRevision: following.baseRevision,
+      ...structuredClone(backend.populate(third.id))
+    })
+    expect(await next).toBe(true)
+    expect(graph.getChildren(third.id).map((node) => node.name)).toEqual(['Third node'])
+  } finally {
+    unsubscribe()
     client.terminate()
     releaseFigPopulationWorker(graph)
   }
