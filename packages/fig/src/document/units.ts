@@ -121,7 +121,8 @@ export function savedPlacement(reader: UnitReader, id: string): SavedPlacement {
   const parentId = parentOf(id)
   if (parentId === null) return { parentId, index: 0, pageId: null }
   const index = reader.savedChildIds(parentId).indexOf(id)
-  if (index < 0) throw new Error(`The file does not list ${id} among the children of ${parentId}`)
+  if (index === -1)
+    throw new Error(`The file does not list ${id} among the children of ${parentId}`)
   let pageId: string | null = null
   for (let ancestor: string | null = parentId; ancestor !== null; ancestor = parentOf(ancestor)) {
     if (reader.recordHeader(ancestor)?.type === 'CANVAS') pageId = ancestor

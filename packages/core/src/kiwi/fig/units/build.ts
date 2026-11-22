@@ -9,7 +9,7 @@ import type { SceneGraph, SceneNode, Variable, VariableCollection } from '@open-
 import { readerSessionOptions, type FigReaderDiagnostic } from '#core/kiwi/fig/session/options'
 
 /** What the document holds outside its layers and variables, as its file sets it. */
-export interface FigUnitDocument {
+export interface FigUnitDocumentSettings {
   libraries: SceneGraph['enabledLibraries']
   colorSpace: SceneGraph['documentColorSpace']
   kind: SceneGraph['documentKind']
@@ -26,7 +26,7 @@ export interface FigUnitBuild {
   variables: Variable[]
   collections: VariableCollection[]
   /** The document's own settings, for the document's unit only. */
-  document: FigUnitDocument | null
+  documentSettings: FigUnitDocumentSettings | null
 }
 
 /** A definition below the holder, whose load builds the holder as one of its containers. */
@@ -77,7 +77,7 @@ export function buildFigUnitFromFile(bytes: ArrayBuffer, key: string): FigUnitBu
     placements: new Map(),
     variables: [],
     collections: [],
-    document:
+    documentSettings:
       key === DOCUMENT_UNIT
         ? {
             libraries: graph.enabledLibraries,

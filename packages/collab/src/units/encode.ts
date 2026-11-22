@@ -33,7 +33,7 @@ export interface UnitPlacement {
 }
 
 /** What a document holds outside its layers and variables, as its file sets it. */
-export interface UnitDocument {
+export interface UnitDocumentSettings {
   libraries: ReadonlyMap<string, EnabledLibraryBinding>
   colorSpace: DocumentColorSpace | undefined
   kind: DocumentKind | undefined
@@ -47,7 +47,7 @@ export interface UnitContent {
   variables: readonly Variable[]
   collections: readonly VariableCollection[]
   /** The document's own settings, for the document's unit only. */
-  document: UnitDocument | null
+  documentSettings: UnitDocumentSettings | null
 }
 
 export interface EncodedUnit {
@@ -95,11 +95,11 @@ function encodeUnder(
     writeLayers(ydoc.getMap('nodes'), content)
     writeRecords(ydoc.getMap('collections'), content.collections)
     writeRecords(ydoc.getMap('variables'), content.variables, BY_MODE)
-    if (content.document) {
+    if (content.documentSettings) {
       const root = content.layers.find(
         (layer) => content.placements.get(layer.id)?.parentId === null
       )
-      writeDocument(roomDocumentData(ydoc), content.document, root?.pluginData ?? [])
+      writeDocument(roomDocumentData(ydoc), content.documentSettings, root?.pluginData ?? [])
     }
   })
   const update = Y.encodeStateAsUpdateV2(ydoc)
@@ -142,42 +142,46 @@ function writeRecords(
 /** The room's document data, as `bindDocumentSync`'s share writes it, without comment threads. */
 function writeDocument(
   data: YDocumentData,
-  document: UnitDocument,
+  settings: UnitDocumentSettings,
   pluginData: readonly PluginDataEntry[]
 ): void {
-  const entries = documentEntries(pluginData)
-  for (const id of [...entries.keys()].toSorted()) {
+  for (const [id, entry] of byKey(documentEntries(pluginData))) {
     const ymap = new Y.Map<unknown>()
     data.entries.set(id, ymap)
-    writeRecord(ymap, canonical(entries.get(id)))
+    writeRecord(ymap, canonical(entry))
   }
-  for (const id of [...document.libraries.keys()].toSorted()) {
+  for (const [id, binding] of byKey(settings.libraries)) {
     const ymap = new Y.Map<unknown>()
     data.libraries.set(id, ymap)
-    writeRecord(ymap, canonical(document.libraries.get(id)))
+    writeRecord(ymap, canonical(binding))
   }
-  if (document.colorSpace !== undefined) data.settings.set(COLOR_SPACE_KEY, document.colorSpace)
-  if (document.kind !== undefined) data.settings.set(KIND_KEY, document.kind)
+  if (settings.colorSpace !== undefined) data.settings.set(COLOR_SPACE_KEY, settings.colorSpace)
+  if (settings.kind !== undefined) data.settings.set(KIND_KEY, settings.kind)
 }
 
-/** In id order by code unit, which no locale changes. */
+/** Ids and keys compare by code unit, which no locale changes. */
+const byCodeUnits = (first: string, second: string) =>
+  Number(first > second) - Number(first < second)
+
 function byId<T extends { id: string }>(items: readonly T[]): T[] {
-  return items.toSorted(
-    (first, second) => Number(first.id > second.id) - Number(first.id < second.id)
-  )
+  return items.toSorted((first, second) => byCodeUnits(first.id, second.id))
 }
 
-/** A copy of `value` whose plain objects list their keys in order, at every depth. */
-function canonical(value: unknown): Record<string, unknown> {
-  return sortKeys(value) as Record<string, unknown>
+/** A map's entries in key order. */
+function byKey<T>(map: ReadonlyMap<string, T>): [string, T][] {
+  return [...map].toSorted(([first], [second]) => byCodeUnits(first, second))
+}
+
+/** A copy of `record` whose plain objects list their keys in order, at every depth. */
+function canonical(record: object): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(record)
+      .toSorted(([first], [second]) => byCodeUnits(first, second))
+      .map(([key, value]) => [key, sortKeys(value)])
+  )
 }
 
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys)
-  if (!isPlainObject(value)) return value
-  return Object.fromEntries(
-    Object.keys(value)
-      .toSorted()
-      .map((key) => [key, sortKeys(value[key])])
-  )
+  return isPlainObject(value) ? canonical(value) : value
 }

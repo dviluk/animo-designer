@@ -17,7 +17,7 @@ export {
   encodeUnit,
   type EncodedUnit,
   type UnitContent,
-  type UnitDocument,
+  type UnitDocumentSettings,
   type UnitPlacement
 } from './units/encode'
 export { bindVariableSync } from './variables'
