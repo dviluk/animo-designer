@@ -39,9 +39,11 @@ function isDocumentData(record: NodeChange): boolean {
  * - a holder: one layer outside any definition that holds a definition below it, such as the frame
  *   or the set a component sits in, so a component's edit writes the holders above it and never
  *   its whole page;
- * - a page: every other layer on the page. A slot's content frame, which the file keeps on the
- *   internal canvas, is in that page's unit for now: it belongs with the instance that assigns it,
- *   whose slot is a copy, so where it goes waits on how a layer placed in a slot is written.
+ * - a page: every other layer on the page.
+ *
+ * A slot's content frame, which the file keeps on the internal canvas, is in no unit, nor are its
+ * layers: no load builds it as a layer of its own, and a window shows it only as the slot frame of
+ * the instance that assigns it, a copy, which an edit writes in that instance's overrides.
  *
  * A unit hangs from the units its layers' parents are in, so every chain ends at the document's.
  * Keys are a kind and a GUID, the same in every window and on every reopen.
@@ -72,7 +74,7 @@ export function fileUnits(reader: UnitReader): FileUnits {
   const visit = (id: string, layers: string, inDefinition: boolean): void => {
     for (const child of reader.savedChildIds(id)) {
       const record = reader.recordHeader(child)
-      if (!record) continue
+      if (!record || record.isSlotContent === true) continue
       if (isDocumentData(record)) {
         place(child, DOCUMENT_UNIT, id)
         visit(child, DOCUMENT_UNIT, inDefinition)
@@ -113,19 +115,41 @@ export interface SavedPlacement {
   pageId: string | null
 }
 
-export function savedPlacement(reader: UnitReader, id: string): SavedPlacement {
+/**
+ * Each stored layer's placement in one file. A parent's saved children are indexed once, and a
+ * parent's page found once, so the layers of a unit that share one large parent, as a document's
+ * styles share the internal canvas, cost one pass over its children.
+ */
+export function savedPlacements(reader: UnitReader): (id: string) => SavedPlacement {
+  const indexes = new Map<string, Map<string, number>>()
+  const pages = new Map<string, string | null>()
   const parentOf = (childId: string): string | null => {
     const guid = reader.recordHeader(childId)?.parentIndex?.guid
     return guid ? guidToString(guid) : null
   }
-  const parentId = parentOf(id)
-  if (parentId === null) return { parentId, index: 0, pageId: null }
-  const index = reader.savedChildIds(parentId).indexOf(id)
-  if (index === -1)
-    throw new Error(`The file does not list ${id} among the children of ${parentId}`)
-  let pageId: string | null = null
-  for (let ancestor: string | null = parentId; ancestor !== null; ancestor = parentOf(ancestor)) {
-    if (reader.recordHeader(ancestor)?.type === 'CANVAS') pageId = ancestor
+  const childIndexes = (parentId: string): Map<string, number> => {
+    let found = indexes.get(parentId)
+    if (!found) {
+      found = new Map(reader.savedChildIds(parentId).map((child, index) => [child, index]))
+      indexes.set(parentId, found)
+    }
+    return found
   }
-  return { parentId, index, pageId }
+  /** The page at or above `id`, the topmost one when pages nest. */
+  const pageAt = (id: string | null): string | null => {
+    if (id === null) return null
+    const known = pages.get(id)
+    if (known !== undefined) return known
+    const page = pageAt(parentOf(id)) ?? (reader.recordHeader(id)?.type === 'CANVAS' ? id : null)
+    pages.set(id, page)
+    return page
+  }
+  return (id) => {
+    const parentId = parentOf(id)
+    if (parentId === null) return { parentId, index: 0, pageId: null }
+    const index = childIndexes(parentId).get(id)
+    if (index === undefined)
+      throw new Error(`The file does not list ${id} among the children of ${parentId}`)
+    return { parentId, index, pageId: pageAt(parentId) }
+  }
 }

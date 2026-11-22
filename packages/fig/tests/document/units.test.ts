@@ -13,7 +13,7 @@ const at = (parent: number, position: string) => ({ guid: guid(parent), position
 /**
  * Parts holds Card, with a nested Badge, in a Shelf frame beside a Label, and an Icon set of two
  * variants; Screens holds a Screen frame of instances and a Tag two holders deep; the internal
- * canvas holds a variable and a fill style.
+ * canvas holds a fill style and a slot's content frame with a text in it.
  */
 const records: NodeChange[] = [
   { guid: guid(0), type: 'DOCUMENT', name: 'Document' },
@@ -62,10 +62,21 @@ const records: NodeChange[] = [
     name: 'Brand/Fill',
     styleType: 'FILL',
     parentIndex: at(21, '!')
-  }
+  },
+  {
+    guid: guid(23),
+    type: 'FRAME',
+    name: 'Slot content',
+    isSlotContent: true,
+    parentIndex: at(21, '"')
+  },
+  { guid: guid(24), type: 'TEXT', name: 'Slot text', parentIndex: at(23, '!') }
 ]
 
-test('every stored layer is in exactly one unit, copies in none, and every chain ends at the document', async () => {
+/** A slot's content frame and its layers, which a window shows only as copies in a slot. */
+const SLOT_CONTENT = new Set(['Slot content', 'Slot text'])
+
+test('every stored layer is in exactly one unit, copies and slot content in none, and every chain ends at the document', async () => {
   const bytes = await figArchiveOf(records)
   const { reader } = createArchiveDocumentReader(bytes)
   const { units, parents } = fileUnits(reader)
@@ -97,7 +108,11 @@ test('every stored layer is in exactly one unit, copies in none, and every chain
     Caption: 'page:1:13'
   })
   expect(new Set(units.keys())).toEqual(
-    new Set(records.map((record) => `1:${record.guid?.localID}`))
+    new Set(
+      records
+        .filter((record) => !SLOT_CONTENT.has(record.name ?? ''))
+        .map((record) => `1:${record.guid?.localID}`)
+    )
   )
 
   expect(Object.fromEntries([...parents].map(([unit, from]) => [unit, [...from].sort()]))).toEqual({

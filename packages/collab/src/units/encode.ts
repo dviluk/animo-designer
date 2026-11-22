@@ -22,8 +22,15 @@ import {
 } from '../document/sync'
 import { DOCUMENT_NODE_FIELDS, encodeNodeForYjs } from '../node-codec'
 import { writeRecord } from '../records'
-import { writeOrderKey, writePage, writeParentEntry, writeRootEntries } from '../shared-tree/fields'
+import {
+  treeMeta,
+  writeOrderKey,
+  writePage,
+  writeParentEntry,
+  writeRootEntries
+} from '../shared-tree/fields'
 import { BY_MODE } from '../variables'
+import { UNIT_FORMAT, UNIT_FORMAT_KEY } from './format'
 
 /** Where the file puts a layer: its parent, its index among all that parent's saved children, and its page. */
 export interface UnitPlacement {
@@ -68,8 +75,11 @@ const PLACEHOLDER_CLIENT = 1
  *   it, the layer's index among all its parent's saved children as its order key, with no random
  *   suffix, since its siblings may be in other units, and the file's page; no move clock;
  * - the document's unit also holds the variables, their collections and the document data a room
- *   shares, comment threads aside, which the server keeps, each in id and key order;
- * - `meta`, entries the caller puts in the room's meta with the unit, in key order.
+ *   shares, comment threads aside, which the server keeps, each in id and key order, and its own
+ *   meta entries: the room's root, the tree format and the unit format, so a room's formats are
+ *   read from the room alone;
+ * - `meta`, entries the caller puts in the room's meta with the unit, in key order; the document
+ *   unit's own entries win over them.
  *
  * It is written once under a placeholder client; those bytes give the unit's own client, above
  * every random one, and it is written again under it, so two windows writing it write one client's
@@ -79,14 +89,20 @@ export function encodeUnit(
   content: UnitContent,
   meta: Readonly<Record<string, unknown>> = {}
 ): EncodedUnit {
-  const clientId = derivedClientId(encodeUnder(PLACEHOLDER_CLIENT, content, meta))
-  return { update: encodeUnder(clientId, content, meta), clientId }
+  const root = content.layers.find((layer) => content.placements.get(layer.id)?.parentId === null)
+  const entries =
+    content.documentSettings && root
+      ? { ...meta, ...treeMeta(root.id), [UNIT_FORMAT_KEY]: UNIT_FORMAT }
+      : meta
+  const clientId = derivedClientId(encodeUnder(PLACEHOLDER_CLIENT, content, entries, root))
+  return { update: encodeUnder(clientId, content, entries, root), clientId }
 }
 
 function encodeUnder(
   clientId: number,
   content: UnitContent,
-  meta: Readonly<Record<string, unknown>>
+  meta: Readonly<Record<string, unknown>>,
+  root: SceneNode | undefined
 ): Uint8Array {
   const ydoc = new Y.Doc()
   ydoc.clientID = clientId
@@ -96,9 +112,6 @@ function encodeUnder(
     writeRecords(ydoc.getMap('collections'), content.collections)
     writeRecords(ydoc.getMap('variables'), content.variables, BY_MODE)
     if (content.documentSettings) {
-      const root = content.layers.find(
-        (layer) => content.placements.get(layer.id)?.parentId === null
-      )
       writeDocument(roomDocumentData(ydoc), content.documentSettings, root?.pluginData ?? [])
     }
   })

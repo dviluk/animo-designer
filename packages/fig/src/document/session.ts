@@ -21,7 +21,7 @@ import {
   type DocumentAssemblyOptions
 } from './materialize'
 import { createArchiveDocumentReader, type createDocumentReader } from './read'
-import { fileUnits, savedPlacement, type FileUnits, type SavedPlacement } from './units'
+import { fileUnits, savedPlacements, type FileUnits, type SavedPlacement } from './units'
 
 export interface FigSessionCheckpoint {
   /** Continuation of the import's counter ids, including ids consumed then deleted. */
@@ -122,6 +122,9 @@ export function createFigDocumentSession(
   const edits = watchGraphEdits(state.graph, resume !== undefined)
   let recordInfo: FigArchiveRecordInfo | undefined
   let units: FileUnits | undefined
+  let placements: ((sourceId: string) => SavedPlacement) | undefined
+  /** The document record's GUID, or null when the file has none. */
+  let documentId: string | null | undefined
   const savedVariants = createSavedVariants({
     sets: () => archive.reader.componentSetVariants,
     layerOf: () => state.sources,
@@ -202,11 +205,14 @@ export function createFigDocumentSession(
      * the id its layer was built under.
      */
     savedPlacement(sourceId: string): SavedPlacement & { layerId: string } {
-      const document = archive.reader.documentRecord?.guid
-      const documentId = document && guidToString(document)
+      placements ??= savedPlacements(archive.reader)
+      if (documentId === undefined) {
+        const document = archive.reader.documentRecord?.guid
+        documentId = document ? guidToString(document) : null
+      }
       const layerIdOf = (id: string): string =>
         id === documentId ? state.graph.rootId : (state.sources.get(id) ?? id)
-      const placement = savedPlacement(archive.reader, sourceId)
+      const placement = placements(sourceId)
       return {
         layerId: layerIdOf(sourceId),
         parentId: placement.parentId === null ? null : layerIdOf(placement.parentId),

@@ -139,6 +139,11 @@ export function createMoveClock() {
   }
 }
 
+/** The meta entries the document's unit holds as its own: the room's root and the tree format. */
+export function treeMeta(rootId: string): Record<string, unknown> {
+  return { [ROOT_KEY]: rootId, [FORMAT_KEY]: TREE_FORMAT }
+}
+
 export function markTreeFormat(meta: YMeta): void {
   if (meta.get(FORMAT_KEY) !== TREE_FORMAT) meta.set(FORMAT_KEY, TREE_FORMAT)
 }

@@ -73,7 +73,9 @@ export const RECORD_HEADER_FIELDS = [
   // A variant's copies of its set's properties are read for every variant a page links, which
   // would otherwise keep each variant's whole record decoded for the session.
   'componentPropDefs',
-  'variantPropSpecs'
+  'variantPropSpecs',
+  // A slot's content frame is no layer of its own, so the file's units leave it out.
+  'isSlotContent'
 ] as const
 
 /** Parse into exclusively owned records; callers never receive the mutable source index. */

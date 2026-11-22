@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 
 import * as Y from 'yjs'
 
-import { encodeUnit, TREE_FORMAT, type EncodedUnit } from '@open-pencil/collab'
+import { encodeUnit, TREE_FORMAT, UNIT_FORMAT, type EncodedUnit } from '@open-pencil/collab'
 import {
   buildFigUnit,
   exportFigFile,
@@ -129,10 +129,7 @@ const histories: Record<string, History> = {
 async function encodedUnits(graph: SceneGraph, screens: string) {
   const units: Record<string, EncodedUnit> = {}
   for (const key of [`page:${screens}`, DOCUMENT_UNIT]) {
-    const build = await buildFigUnit(graph, key)
-    const root = build.layers.find((layer) => build.placements.get(layer.id)?.parentId === null)
-    const meta = root ? { treeFormat: TREE_FORMAT, root: root.id } : {}
-    units[key] = encodeUnit(build, meta)
+    units[key] = encodeUnit(await buildFigUnit(graph, key))
   }
   return units
 }
@@ -204,7 +201,11 @@ test('one page’s unit and the document’s unit are the same bytes in every wi
       colorSpace: expect.any(String),
       documentKind: 'design'
     })
-    expect([...document.getMap('meta').keys()].toSorted()).toEqual(['root', 'treeFormat'])
+    expect(document.getMap('meta').toJSON()).toEqual({
+      root: expect.any(String),
+      treeFormat: TREE_FORMAT,
+      unitFormat: UNIT_FORMAT
+    })
   } finally {
     for (const graph of windows) releaseFigPopulationWorker(graph)
   }

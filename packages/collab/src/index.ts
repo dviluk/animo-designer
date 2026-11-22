@@ -20,4 +20,5 @@ export {
   type UnitDocumentSettings,
   type UnitPlacement
 } from './units/encode'
+export { readUnitFormat, UNIT_FORMAT, UNIT_FORMAT_KEY } from './units/format'
 export { bindVariableSync } from './variables'
