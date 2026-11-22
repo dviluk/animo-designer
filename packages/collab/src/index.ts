@@ -13,4 +13,11 @@ export {
   writeRoomName,
   type YNodes
 } from './shared-tree/fields'
+export {
+  encodeUnit,
+  type EncodedUnit,
+  type UnitContent,
+  type UnitDocument,
+  type UnitPlacement
+} from './units/encode'
 export { bindVariableSync } from './variables'

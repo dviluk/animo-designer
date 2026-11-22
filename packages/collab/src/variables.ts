@@ -9,7 +9,7 @@ import type { CollabEditor } from './editor'
 import { changedIds, writeChanges, type YRecords } from './records'
 
 /** A variable's values are a map of their own by mode. */
-const BY_MODE = new Set(['valuesByMode'])
+export const BY_MODE = new Set(['valuesByMode'])
 
 type VariableSyncOptions = {
   editor: CollabEditor

@@ -62,7 +62,10 @@ function populate(request: FigSessionLoadRequest): void {
   })
 }
 
-/** A unit, built from the archive this worker keeps, so it can after page loading retires. */
+/**
+ * A unit, built from the archive this worker keeps. The client asks only a worker it still holds:
+ * once it retires or stops, units are built on the main thread.
+ */
 function buildUnit({ requestId, key }: FigSessionBuildUnitRequest): void {
   try {
     if (!archive) throw new Error('FIG session has no original archive')

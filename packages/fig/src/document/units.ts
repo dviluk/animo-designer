@@ -1,4 +1,5 @@
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
+import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 /** The document's unit: the root, the pages, and the document's own data. */
 export const DOCUMENT_UNIT = 'document'
@@ -99,4 +100,31 @@ export function fileUnits(reader: UnitReader): FileUnits {
     visit(id, page, false)
   }
   return { units, parents }
+}
+
+/**
+ * Where the file puts a stored layer: its parent, its index among all of that parent's saved
+ * children, whichever units they are in, and its page. The root has no parent, and the root and
+ * the pages no page.
+ */
+export interface SavedPlacement {
+  parentId: string | null
+  index: number
+  pageId: string | null
+}
+
+export function savedPlacement(reader: UnitReader, id: string): SavedPlacement {
+  const parentOf = (childId: string): string | null => {
+    const guid = reader.recordHeader(childId)?.parentIndex?.guid
+    return guid ? guidToString(guid) : null
+  }
+  const parentId = parentOf(id)
+  if (parentId === null) return { parentId, index: 0, pageId: null }
+  const index = reader.savedChildIds(parentId).indexOf(id)
+  if (index < 0) throw new Error(`The file does not list ${id} among the children of ${parentId}`)
+  let pageId: string | null = null
+  for (let ancestor: string | null = parentId; ancestor !== null; ancestor = parentOf(ancestor)) {
+    if (reader.recordHeader(ancestor)?.type === 'CANVAS') pageId = ancestor
+  }
+  return { parentId, index, pageId }
 }

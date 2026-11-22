@@ -1,16 +1,32 @@
-import { createFigDocumentSession, DOCUMENT_UNIT, type FileUnits } from '@open-pencil/fig'
-import type { SceneNode, Variable, VariableCollection } from '@open-pencil/scene-graph'
+import {
+  createFigDocumentSession,
+  DOCUMENT_UNIT,
+  type FileUnits,
+  type SavedPlacement
+} from '@open-pencil/fig'
+import type { SceneGraph, SceneNode, Variable, VariableCollection } from '@open-pencil/scene-graph'
 
 import { readerSessionOptions, type FigReaderDiagnostic } from '#core/kiwi/fig/session/options'
+
+/** What the document holds outside its layers and variables, as its file sets it. */
+export interface FigUnitDocument {
+  libraries: SceneGraph['enabledLibraries']
+  colorSpace: SceneGraph['documentColorSpace']
+  kind: SceneGraph['documentKind']
+}
 
 /** One unit of a file as the file alone builds it. */
 export interface FigUnitBuild {
   key: string
   /** The unit's layers, each as its record made it. */
   layers: SceneNode[]
+  /** Where the file puts each of the unit's layers, by layer id. */
+  placements: Map<string, SavedPlacement>
   /** The document's variables and their collections; empty for any other unit. */
   variables: Variable[]
   collections: VariableCollection[]
+  /** The document's own settings, for the document's unit only. */
+  document: FigUnitDocument | null
 }
 
 /** A definition below the holder, whose load builds the holder as one of its containers. */
@@ -55,16 +71,39 @@ export function buildFigUnitFromFile(bytes: ArrayBuffer, key: string): FigUnitBu
     for (const page of session.pages) if (page.internalOnly) session.loadPage(page.id)
   }
   const { graph } = session
-  const build: FigUnitBuild = { key, layers: [], variables: [], collections: [] }
+  const build: FigUnitBuild = {
+    key,
+    layers: [],
+    placements: new Map(),
+    variables: [],
+    collections: [],
+    document:
+      key === DOCUMENT_UNIT
+        ? {
+            libraries: graph.enabledLibraries,
+            colorSpace: graph.documentColorSpace,
+            kind: graph.documentKind
+          }
+        : null
+  }
   for (const [recordId, unit] of units.units) {
     if (unit !== key) continue
-    const layer = graph.getNode(recordId)
-    const variable = layer ? undefined : graph.variables.get(recordId)
-    const collection = layer || variable ? undefined : graph.variableCollections.get(recordId)
-    if (layer) build.layers.push(layer)
-    else if (variable) build.variables.push(variable)
-    else if (collection) build.collections.push(collection)
-    else throw new Error(`The build of ${key} made nothing for the record ${recordId}`)
+    const variable = graph.variables.get(recordId)
+    const collection = variable ? undefined : graph.variableCollections.get(recordId)
+    if (variable) {
+      build.variables.push(variable)
+      continue
+    }
+    if (collection) {
+      build.collections.push(collection)
+      continue
+    }
+    // A layer's id is its record's GUID but for the root, which keeps the id it was saved under.
+    const { layerId, ...placement } = session.savedPlacement(recordId)
+    const layer = graph.getNode(layerId)
+    if (!layer) throw new Error(`The build of ${key} made nothing for the record ${recordId}`)
+    build.layers.push(layer)
+    build.placements.set(layer.id, placement)
   }
   return build
 }

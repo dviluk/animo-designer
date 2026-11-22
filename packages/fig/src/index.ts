@@ -11,7 +11,7 @@ export {
   createFigDocumentSession
 } from './document/session'
 export type { SavedVariant } from './document/component/set-variants'
-export { DOCUMENT_UNIT, fileUnits, type FileUnits } from './document/units'
+export { DOCUMENT_UNIT, fileUnits, type FileUnits, type SavedPlacement } from './document/units'
 export { figArchiveMetaSchema, type FigArchiveMetaJSON } from './schema'
 export {
   figArchiveKind,

@@ -1,5 +1,6 @@
 import { uniq } from 'es-toolkit'
 
+import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
 import type { MaterializedComponentOccurrence } from '../instance-overrides/source-children'
@@ -20,7 +21,7 @@ import {
   type DocumentAssemblyOptions
 } from './materialize'
 import { createArchiveDocumentReader, type createDocumentReader } from './read'
-import { fileUnits, type FileUnits } from './units'
+import { fileUnits, savedPlacement, type FileUnits, type SavedPlacement } from './units'
 
 export interface FigSessionCheckpoint {
   /** Continuation of the import's counter ids, including ids consumed then deleted. */
@@ -194,6 +195,24 @@ export function createFigDocumentSession(
     units(): FileUnits {
       units ??= fileUnits(archive.reader)
       return units
+    },
+    /**
+     * Where the file puts a stored layer, whatever this session has loaded or changed since, in
+     * this session's layer ids: the root's own for the document record, and for any other record
+     * the id its layer was built under.
+     */
+    savedPlacement(sourceId: string): SavedPlacement & { layerId: string } {
+      const document = archive.reader.documentRecord?.guid
+      const documentId = document && guidToString(document)
+      const layerIdOf = (id: string): string =>
+        id === documentId ? state.graph.rootId : (state.sources.get(id) ?? id)
+      const placement = savedPlacement(archive.reader, sourceId)
+      return {
+        layerId: layerIdOf(sourceId),
+        parentId: placement.parentId === null ? null : layerIdOf(placement.parentId),
+        index: placement.index,
+        pageId: placement.pageId === null ? null : layerIdOf(placement.pageId)
+      }
     },
     /**
      * Build components the pages left out, such as variants no instance uses, with what they
