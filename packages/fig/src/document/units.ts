@@ -1,7 +1,5 @@
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 
-import type { createDocumentReader } from './read'
-
 /** The document's unit: the root, the pages, and the document's own data. */
 export const DOCUMENT_UNIT = 'document'
 
@@ -14,10 +12,13 @@ export interface FileUnits {
   parents: ReadonlyMap<string, ReadonlySet<string>>
 }
 
-type UnitReader = Pick<
-  ReturnType<typeof createDocumentReader>,
-  'pages' | 'recordIds' | 'recordHeader' | 'savedChildIds'
->
+/** What the units read of a file: its pages, and each record's header and saved children. */
+interface UnitReader {
+  readonly pages: ReadonlyArray<{ readonly id: string }>
+  readonly recordIds: ReadonlySet<string>
+  recordHeader(id: string): NodeChange | undefined
+  savedChildIds(id: string): string[]
+}
 
 /**
  * The document's own data, never a page's: its variables, its styles and its brushes, which the
