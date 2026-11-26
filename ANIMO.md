@@ -46,8 +46,13 @@ secrets.
     to off.
   - One exception, since upstream's `v0.17.0-beta.6`: HTML brought in loads the fonts its own `@font-face` rules name,
     from wherever they name them, whatever this setting says (What still reaches outside).
+  - Since upstream's `v0.17.0`, that import first asks the enabled providers whether each `@font-face` file is one they
+    serve (`servesFontFile` in `packages/core/src/text/web-font/resolver.ts`). With the setting off it asks none, and
+    makes no request of its own.
 - **The files:** `vite.config.ts` (the define `__OPENPENCIL_ONLINE_FONTS__`), `src/env.d.ts`, and
   `src/app/editor/fonts/index.ts` (`DEFAULT_ONLINE_FONTS`).
+- **The test:** `packages/core/tests/text/web-font/online-fonts-off.test.ts`, which checks a page's font files with no
+  provider enabled and counts no request.
 
 ## The third change: icons from a local set
 
@@ -329,6 +334,8 @@ campaigns.
 ## Keeping up with upstream
 
 - Merge upstream's newest release tag in, never `upstream/master` between releases, and never rebase.
+- **The last merge:** `v0.17.0` (`8524f1aa1`), on 2026-11-26. It moved the server image's runtime to
+  `node:26-trixie-slim`, and it left the billing service off for a server whose settings have no `[billing]` section.
 - Keep each change small and behind its setting, or, for a fix, say in its section when to drop it, so a merge stays
   easy.
 - If upstream gains a setting of its own for the same thing, drop that change and use theirs.
