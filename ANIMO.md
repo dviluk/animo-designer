@@ -1,8 +1,9 @@
 # animo-designer: what this fork changes, and how its server image is built
 
 `dviluk/animo-designer` mirrors `open-pencil/open-pencil` for one self-hosted Cloud server on one of our own machines.
-It carries six small changes of its own: four behind a build setting whose absence keeps upstream's behaviour, and
-two fixes, the fifth and the sixth, which have none.
+It carries nine small changes of its own: four behind a build setting whose absence keeps upstream's behaviour, and
+five with none: the fifth, sixth and eighth are fixes, the seventh raises a limit, and the ninth keeps the pages from
+naming this server to other sites.
 Everything else of ours lives outside this repository: the server's compose and settings files, its data folders and its
 secrets.
 
@@ -268,6 +269,20 @@ secrets.
   `tests/integration/collab/cloud/opening.test.ts` (three cases, and two that guard the other way: an edit made in the
   same flush as a page's layers, and one made while the room is on its way, still count and are written for upload),
   and `tests/helpers/collab/cloud.ts` (`heldJoin`, `forgetSavedCopy`).
+
+## The ninth change: the pages name nothing to other sites
+
+- **What upstream does:** since `v0.17.0`, the site server sends `Referrer-Policy: strict-origin` with every page, and
+  the portal's `cloud.html` says the same in its `referrer` meta tag. A picture, stylesheet or link the editor or the
+  portal loads from another site then names this server's origin; up to `v0.17.0-beta.6` it named nothing. Upstream
+  wants it for its billing service's sign-in form, which `no-referrer` would post with `Origin: null`.
+- **Why we change it:** our server keeps nothing on a third party's servers, and it runs no billing service: its
+  settings have no `[billing]` section, so the origin would serve nothing here.
+- **What it does:** both say `no-referrer` again.
+- **The setting:** none. Drop this change if the server ever gets a `[billing]` section.
+- **The files:** `packages/cloud/src/runtime/site/server.ts` (`PAGE_HEADERS`) and `cloud.html`.
+- **The tests:** `packages/cloud/tests/runtime/site/server.test.ts` (the header; upstream's case, changed) and
+  `packages/cloud/tests/runtime/site/no-referrer.test.ts` (the portal's meta tag, which overrides the header there).
 
 ## What still reaches outside
 

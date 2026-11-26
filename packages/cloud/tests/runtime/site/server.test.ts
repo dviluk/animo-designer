@@ -56,10 +56,10 @@ describe('Cloud server', () => {
     }
   })
 
-  test('names only its origin to other sites, so a form posted to one still has an Origin', async () => {
-    // `no-referrer` or `same-origin` would send `Origin: null` with billing's sign-in form.
-    for (const path of ['/account/plan', '/share/abc']) {
-      expect((await navigate(path)).headers.get('Referrer-Policy')).toBe('strict-origin')
+  test('names nothing to other sites, not even its origin', async () => {
+    // This server runs no billing service, whose sign-in form is why upstream names its origin.
+    for (const path of ['/', '/account/plan', '/share/abc']) {
+      expect((await navigate(path)).headers.get('Referrer-Policy')).toBe('no-referrer')
     }
   })
 

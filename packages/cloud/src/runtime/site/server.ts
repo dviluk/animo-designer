@@ -46,10 +46,9 @@ const PAGE_HEADERS = {
   'Content-Security-Policy': SITE_CONTENT_SECURITY_POLICY,
   // Browsers take this only over HTTPS; a deployment on plain HTTP is unaffected.
   'Strict-Transport-Security': 'max-age=31536000',
-  // Another site learns only Cloud's origin, never an address such as a share link's; unlike
-  // `no-referrer` or `same-origin`, a form posted to one, as billing's sign-in is, still names its
-  // origin there instead of `null`.
-  'Referrer-Policy': 'strict-origin',
+  // Another site learns nothing of this server, not even its origin. Upstream sends
+  // `strict-origin` so that billing's sign-in form names it; this server runs no billing service.
+  'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff'
 }
 
