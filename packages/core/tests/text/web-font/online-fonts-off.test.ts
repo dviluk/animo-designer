@@ -5,7 +5,8 @@ import { FontManager } from '@open-pencil/core/text'
 /**
  * A build with online fonts off passes no provider to `setOnlineFontProviders`
  * (src/app/editor/fonts/index.ts), and from then on the editor may reach no font provider. An HTML
- * import asks `servesFontFile` once per `@font-face` rule, so that check must answer without one.
+ * import asks `servesFontFile` for each source an `@font-face` rule lists until one loads, so that
+ * check must answer without one.
  */
 describe('online fonts off', () => {
   test('a page font file is checked without a request to any provider', async () => {

@@ -50,6 +50,10 @@ secrets.
   - Since upstream's `v0.17.0`, that import first asks the enabled providers whether each `@font-face` file is one they
     serve (`servesFontFile` in `packages/core/src/text/web-font/resolver.ts`). With the setting off it asks none, and
     makes no request of its own.
+  - So with the setting off, an import fetches every font the page names from where the page names it, and that file
+    takes the place of the editor's font of the same name for the session, the bundled Inter included
+    (`packages/core/src/io/formats/html/page-fonts.ts`, `loadPageFontFaces`). Up to `v0.17.0-beta.6`, a font the
+    editor already had was used and not fetched.
 - **The files:** `vite.config.ts` (the define `__OPENPENCIL_ONLINE_FONTS__`), `src/env.d.ts`, and
   `src/app/editor/fonts/index.ts` (`DEFAULT_ONLINE_FONTS`).
 - **The test:** `packages/core/tests/text/web-font/online-fonts-off.test.ts`, which checks a page's font files with no
