@@ -38,12 +38,13 @@ export async function startRelay() {
   return relay
 }
 
-/** The room of a Cloud document at its first epoch. */
-export const cloudRoomId = (documentId: string) => `cloud:${documentId}:0`
+/** The room of a Cloud document at `epoch`, its first unless a restore moved it on. */
+export const cloudRoomId = (documentId: string, epoch = 0) => `cloud:${documentId}:${epoch}`
 
 /**
  * Opens `store`'s Cloud document room through `relay` as a signed-in `name`, editing unless
- * `permission` says otherwise; the caller closes it.
+ * `permission` says otherwise, at the first epoch unless `epoch` names a later one; the caller
+ * closes it.
  */
 export function joinRoom(
   relay: Relay,
@@ -52,16 +53,18 @@ export function joinRoom(
     documentId,
     name,
     permission = 'edit',
+    epoch = 0,
     ...options
   }: Omit<RoomOptions, 'roomId' | 'transport' | 'permission'> & {
     documentId: string
     name: string
     permission?: RoomOptions['permission']
+    epoch?: number
   }
 ) {
   return openCloudDocumentRoom(store, {
-    roomId: cloudRoomId(documentId),
-    transport: relay.join(documentId, name, permission, 'user'),
+    roomId: cloudRoomId(documentId, epoch),
+    transport: relay.join(documentId, name, permission, 'user', epoch),
     permission,
     ...options
   })

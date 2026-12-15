@@ -65,12 +65,16 @@ export async function startTestRelay() {
     /** Tells a document's rooms one of its comment threads changed, as the server does. */
     announceComments: (documentId: string, threadId: string) =>
       relay.announceComments(documentId, threadId),
-    /** Joins a document's room with the given permission, as a guest or a signed-in user. */
+    /**
+     * Joins a document's room with the given permission, as a guest or a signed-in user, at
+     * `roomEpoch`: a restore moves the document to the next epoch's room.
+     */
     join(
       documentId: string,
       name: string,
       permission: DocumentPermission,
-      kind: 'guest' | 'user' = 'guest'
+      kind: 'guest' | 'user' = 'guest',
+      roomEpoch = 0
     ) {
       const principal =
         kind === 'user'
@@ -89,7 +93,7 @@ export async function startTestRelay() {
             documentId,
             principal,
             permission,
-            roomEpoch: 0,
+            roomEpoch,
             relayURL: url
           })
       })
