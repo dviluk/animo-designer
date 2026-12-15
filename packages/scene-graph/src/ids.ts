@@ -61,19 +61,20 @@ export function deriveLayerId(parts: readonly string[]): string {
   return `${session}:${local}`
 }
 
-/** A derived id another layer, or a record of the file, already holds: never replaced by a next free id. */
+/** A derived id another layer or entity already holds: never replaced by a next free id. */
 export class LayerIdCollisionError extends Error {
   override name = 'LayerIdCollisionError'
 }
 
 /**
  * `deriveLayerId(parts)` for the layer `layer` describes, refused loudly when `holder` names who
- * already holds that id, a layer or a record's GUID in the file. The refusal names both and is logged.
+ * already holds that id, another layer or entity. The refusal names both and is logged.
  *
- * `ownedElsewhere` says an id belongs to a layer of its own, such as a copy that a detach freed
- * under the id it had and a save kept as a record: the layer described is another one, so it takes
- * the next id derived from the same parts. That depends on what the file and the graph hold, never
- * on order, so every window that holds the same layers takes the same one.
+ * `ownedElsewhere` says an id belongs to another layer that may hold it, such as a copy that a
+ * detach freed under the id it had and a save kept as a record: the layer described is another
+ * one, so it takes the next id derived from the same parts, never the next free one. A load asks
+ * the file's records, read or not, so any order of reading names its layers the same; a sync asks
+ * only the graph, which doesn't know the records of pages it hasn't read.
  */
 export function claimDerivedLayerId(
   parts: readonly string[],

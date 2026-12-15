@@ -301,7 +301,9 @@ function materializeReaderInto(
   const givenToRecord = (id: string): boolean => state.recordIds.has(id)
   /**
    * A record's layer keeps the record's GUID. A repeated record, whose GUID a layer has already,
-   * takes an id derived from that GUID and its parent, never the next free one.
+   * takes an id derived from that GUID and its parent, never the next free one. A layer that holds
+   * that id under the same parent is the same record placed there before, as another window's load
+   * in a shared room places it, so this placement takes the next id derived from the same parts.
    */
   const recordId = ({ sourceId }: InstanceOccurrence, parentId: string): string =>
     graph.isEntityIdTaken(sourceId)
@@ -309,7 +311,7 @@ function materializeReaderInto(
           ['repeat', sourceId, parentId],
           `the repeated record ${sourceId} under ${parentId}`,
           idHolder,
-          givenToRecord
+          (id) => givenToRecord(id) || graph.getNode(id)?.parentId === parentId
         )
       : sourceId
   /** Generated frames whose records name other layers, linked once the pass has made them. */

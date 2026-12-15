@@ -249,19 +249,13 @@ function applySyncedModes(graph: SceneGraph, target: SceneNode, updates: Partial
 
 /** The instance a layer under `parent` is a copy inside: `parent` itself or its nearest instance above. */
 function owningInstance(graph: SceneGraph, parent: SceneNode): SceneNode | undefined {
-  for (
-    let at: SceneNode | undefined = parent;
-    at;
-    at = at.parentId ? graph.getNode(at.parentId) : undefined
-  ) {
-    if (at.type === 'INSTANCE') return at
-  }
-  return undefined
+  return graph.closest(parent.id, (node) => node.type === 'INSTANCE')
 }
 
 /**
  * Whether `id` is a layer of its own, outside every instance, as a record's layer is: a copy a
  * detach freed keeps the id it derived, and a load gives the copy deriving it again the next one.
+ * A record on a page not read yet holds no layer here, so its id isn't skipped (a known gap).
  */
 function ownLayerHolds(graph: SceneGraph, id: string): boolean {
   const holder = graph.getNode(id)
