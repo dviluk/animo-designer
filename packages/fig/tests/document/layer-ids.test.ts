@@ -1,11 +1,11 @@
-import { expect, spyOn, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { DEFAULT_SLOT_CONTENT } from '#fig/instance-overrides/types'
 
 import { materializeDocument } from '@open-pencil/fig'
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { deriveLayerId, LayerIdCollisionError } from '@open-pencil/scene-graph'
+import { deriveLayerId } from '@open-pencil/scene-graph'
 import { guid } from '@open-pencil/test-support/fig/guid'
 
 const DOCUMENT = { sessionID: 0, localID: 0 }
@@ -81,7 +81,7 @@ test('ids the import mints skip the GUIDs of pages it has not read', () => {
   for (const { localID } of unread.slice(1)) expect(graph.getNode(`0:${localID}`)).toBeUndefined()
 })
 
-test('a copy whose derived id is a record’s GUID in the file refuses its page, naming both, and takes no other id', () => {
+test('a copy whose derived id is a record’s GUID in the file takes the next id derived from the same parts, and the record keeps its GUID', () => {
   const derived = deriveLayerId(['copy', '1:4', '1:3'])
   const [sessionID, localID] = derived.split(':').map(Number)
   const changes: NodeChange[] = [
@@ -105,19 +105,16 @@ test('a copy whose derived id is a record’s GUID in the file refuses its page,
       parentIndex: { guid: guid(1), position: '"' },
       symbolData: { symbolID: guid(2) }
     },
+    // A copy a detach freed keeps the id it derived, and a save keeps it as a record of its own.
     { guid: { sessionID, localID }, type: 'CANVAS', name: 'Later' }
   ]
-  const logged = spyOn(console, 'error').mockImplementation(() => undefined)
-  try {
-    expect(() => materializeDocument(changes, [], { pageIds: new Set(['1:1']) })).toThrow(
-      LayerIdCollisionError
-    )
-    const [message] = logged.mock.calls.at(-1) ?? []
-    expect(String(message)).toContain(derived)
-    expect(String(message)).toContain('1:4')
-  } finally {
-    logged.mockRestore()
-  }
+
+  const { graph } = materializeDocument(changes, [], { pageIds: new Set(['1:1']) })
+
+  expect(graph.getChildren('1:4').map((copy) => copy.id)).toEqual([
+    deriveLayerId(['copy', '1:4', '1:3', '1'])
+  ])
+  expect(graph.getNode(derived)?.name).toBe('Later')
 })
 
 /** The derived id as a record's GUID. */
@@ -213,7 +210,7 @@ test('a slot frame whose content frame holds the id it derives, as a save writes
   expect(graph.getChildren(slot).map((layer) => layer.name)).toEqual(['Added'])
 })
 
-test('a slot frame whose derived id another record holds is refused, naming both', () => {
+test('a slot frame whose derived id another record holds takes the next one, and the record keeps its GUID', () => {
   const slot = deriveLayerId(['copy', '1:6', '1:4'])
   const other: NodeChange = {
     guid: guidOf(slot),
@@ -221,13 +218,9 @@ test('a slot frame whose derived id another record holds is refused, naming both
     name: 'Other',
     parentIndex: { guid: guid(2), position: 'c' }
   }
-  const logged = spyOn(console, 'error').mockImplementation(() => undefined)
-  try {
-    expect(() => materializeDocument(slottedCard(guid(99), [other]))).toThrow(LayerIdCollisionError)
-    const [message] = logged.mock.calls.at(-1) ?? []
-    expect(String(message)).toContain(slot)
-    expect(String(message)).toContain('1:6')
-  } finally {
-    logged.mockRestore()
-  }
+
+  const { graph } = materializeDocument(slottedCard(guid(99), [other]))
+
+  expect(graph.getNode(deriveLayerId(['copy', '1:6', '1:4', '1']))?.parentId).toBe('1:6')
+  expect(graph.getNode(slot)).toMatchObject({ name: 'Other', parentId: '1:2' })
 })
