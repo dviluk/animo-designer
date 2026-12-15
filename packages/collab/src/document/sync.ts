@@ -175,19 +175,24 @@ const readThreadRecord = (value: unknown) => {
  *
  * Without `comments`, the threads stay out of the room, as where a server keeps them: each peer's
  * document keeps the threads it has, and the room neither sends nor replaces them.
+ *
+ * `takeFromRoom` runs each application of the room's data, so the peer can take it as the room's,
+ * as it takes the room's layers, rather than as an edit of its own.
  */
 export function bindDocumentSync({
   editor,
   ydoc,
   data,
   meta,
-  comments: syncsComments = true
+  comments: syncsComments = true,
+  takeFromRoom = (apply) => apply()
 }: {
   editor: CollabEditor
   ydoc: Y.Doc
   data: YDocumentData
   meta: YMeta
   comments?: boolean
+  takeFromRoom?: (apply: () => void) => void
 }) {
   // What the room holds as this peer last wrote or read it, so only what changed since is sent.
   let sent = readDocumentData(editor)
@@ -249,7 +254,7 @@ export function bindDocumentSync({
     sent = structuredClone(next)
     receiving = true
     try {
-      apply(next)
+      takeFromRoom(() => apply(next))
     } finally {
       receiving = false
     }

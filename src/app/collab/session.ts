@@ -169,14 +169,32 @@ export function openRoomSession({
     documentData.settings
   ])
   const editor = collabEditor(store)
+  /** The root of the document the tab held before following the room, which may replace it. */
+  const ownRootId = store.graph.rootId
+  let suppressYjsEvents = false
+  let suppressGraphSync = false
+  const adopt = (apply: () => void) => (holdsDocument ? store.adoptChanges(apply) : apply())
+  /**
+   * Applies what the room brings as the room's: with this tab's graph sync off, so it is neither
+   * written back nor counted as this tab's edit, and adopted by a tab that holds the document.
+   */
+  function takeFromRoom(apply: () => void) {
+    const suppressed = suppressGraphSync
+    suppressGraphSync = true
+    try {
+      adopt(apply)
+    } finally {
+      suppressGraphSync = suppressed
+    }
+  }
   const documentSync = bindDocumentSync({
     editor,
     ydoc,
     data: documentData,
     meta,
-    comments: !commentsOnServer
+    comments: !commentsOnServer,
+    takeFromRoom
   })
-  const adopt = (apply: () => void) => (holdsDocument ? store.adoptChanges(apply) : apply())
 
   const peers = shallowRef<RemotePeer[]>([])
   // A tab that holds the document shows it from the start; the room's screen would replace it.
@@ -186,8 +204,6 @@ export function openRoomSession({
   const now = ref(openedAt)
   /** When the current stretch of being connected to the service that introduces peers began. */
   const connectedSince = ref<number | null>(null)
-  let suppressYjsEvents = false
-  let suppressGraphSync = false
   /** Whether a tab that holds a stored document has given way to the room's copy of it. */
   let followsRoom = false
   let disposed = false
@@ -230,7 +246,7 @@ export function openRoomSession({
       try {
         // What the person drew while the room loaded is theirs; the rest is the file's copy.
         sync.syncHeldBackEdits()
-        adopt(sync.dropLayersOutsideRoom)
+        adopt(() => sync.dropLayersOutsideRoom(ownRootId))
       } finally {
         suppressGraphSync = false
       }

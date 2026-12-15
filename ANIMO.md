@@ -1,9 +1,9 @@
 # animo-designer: what this fork changes, and how its server image is built
 
 `dviluk/animo-designer` mirrors `open-pencil/open-pencil` for one self-hosted Cloud server on one of our own machines.
-It carries nine small changes of its own: four behind a build setting whose absence keeps upstream's behaviour, and
-five with none: the fifth, sixth and eighth are fixes, the seventh raises a limit, and the ninth keeps the pages from
-naming this server to other sites.
+It carries ten small changes of its own: four behind a build setting whose absence keeps upstream's behaviour, and
+six with none: the fifth, sixth, eighth and tenth are fixes, the seventh raises a limit, and the ninth keeps the pages
+from naming this server to other sites.
 Everything else of ours lives outside this repository: the server's compose and settings files, its data folders and its
 secrets.
 
@@ -266,7 +266,7 @@ secrets.
   loaded before the room's copy arrives wait for it, and then count only when a real edit is among them.
 - **The limits:** it changes what the room counts, not what it holds. The loaded pages are still written to the room, so
   a room is still many times its design. A window that follows a room another window has edited can still write its
-  file's values over that edit, or show a page's layers twice.
+  file's values over that edit, or show a page's layers twice. A window that kept an older design is the tenth change's.
 - **The setting:** none; this is a fix. If upstream fixes it, take theirs and drop this change.
 - **The files:** `packages/collab/src/graph-sync.ts` (`isTakingStoredContent`, and what is held back),
   `packages/collab/src/saves.ts` (`STORED_CONTENT`), `packages/collab/src/index.ts`,
@@ -287,6 +287,34 @@ secrets.
 - **The files:** `packages/cloud/src/runtime/site/server.ts` (`PAGE_HEADERS`) and `cloud.html`.
 - **The tests:** `packages/cloud/tests/runtime/site/server.test.ts` (the header; upstream's case, changed) and
   `packages/cloud/tests/runtime/site/no-referrer.test.ts` (the portal's meta tag, which overrides the header there).
+
+## The tenth change: a window that kept an older design saves nothing over a newer one
+
+- **What upstream does:** a window keeps the design it showed when its connection ended. If another window saves a
+  newer version and restores it meanwhile, the document moves to a new room, and the window may join that room later
+  with its older copy. It then shows the room's design, but two things of its own stay:
+  - The room's document data, the document's plugin data among it, reaches the window as the window's own edit
+    (`bindDocumentSync`, `packages/collab/src/document/sync.ts`). The room counts it, the window marks the design
+    changed, and its saver uploads it within a minute, with nobody editing.
+  - Its own copy's pages stay in its graph under the root its copy had, since the room's root replaces that root and
+    only the layers under the room's root are dropped (`dropLayersOutsideRoom`, `packages/collab/src/graph-sync.ts`).
+    A save that patches the opened file keeps those pages' records, so the upload holds a page twice: the room's, and
+    the window's older copy beside it.
+- **Why we change it:** on Dec 15 an approved design gained such a revision from a window only looked at. It held its
+  main page twice, the approved one and the window's older copy, and the file named the design as that copy had.
+- **What it does:** the room's document data is applied as the room's: with the window's graph sync off and, in a
+  stored document's window, adopted, as the room's layers are, so it is neither sent back nor counted. A stored
+  document's window that follows its room also drops what the room doesn't hold under the root its own copy had. That
+  root stays, as the file's document record. A real edit counts and is saved as before.
+- **The limits:** the window still joins the new room without reading the newer version first (`startCloudRoom`,
+  `src/app/cloud/rooms/live.ts`), so its reader still holds the older file. When someone edits there, the window's
+  save can still take a page the room holds no layers for from that older file. Reading the newer version before
+  joining would close that, but a window with unsaved offline edits needs a choice made for them first.
+- **The setting:** none; this is a fix. If upstream fixes it, take theirs and drop this change.
+- **The files:** `packages/collab/src/document/sync.ts` (`takeFromRoom`), `src/app/collab/session.ts` (`takeFromRoom`,
+  `ownRootId`), `packages/collab/src/graph-sync.ts` (`dropLayersOutsideRoom`), and the tests
+  `tests/integration/collab/cloud/older-copy.test.ts` (three cases, one of them guarding the other way: an edit made
+  there still counts) with `tests/helpers/collab/relay-server.ts` and `tests/helpers/collab/cloud.ts` (a room's epoch).
 
 ## What still reaches outside
 

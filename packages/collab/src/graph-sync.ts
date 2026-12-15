@@ -409,9 +409,11 @@ export function createYjsGraphSync({
   /**
    * Removes the layers under the document's root that the room does not hold. A stored document
    * opened in several tabs numbers its layers afresh each time, so its copies of layers the room
-   * already has would otherwise sit beside the room's own.
+   * already has would otherwise sit beside the room's own. `ownRootId` is the root the tab's own
+   * copy had: once the room's root replaced it, the pages under it go too, or a save that patches
+   * the opened file would keep them beside the room's. That root stays, as the file's document.
    */
-  function dropLayersOutsideRoom() {
+  function dropLayersOutsideRoom(ownRootId?: string) {
     const graph = getEditor().graph
     const ynodes = getYnodes()
     if (!ynodes) return
@@ -423,6 +425,7 @@ export function createYjsGraphSync({
       }
     }
     visit(graph.rootId)
+    if (ownRootId !== undefined && ownRootId !== graph.rootId) visit(ownRootId)
     for (const id of outside) graph.deleteNode(id)
     // The page the tab was on may have been the file's own; it moves to one of the room's.
     if (outside.length > 0) onApplied?.()
