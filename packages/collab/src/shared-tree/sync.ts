@@ -263,7 +263,8 @@ export function applySharedTree(
 
 /**
  * Removes the layers outside the room's tree from an edit, so they stay local: a peer that joined
- * a room keeps its own earlier document, which undo can still reach.
+ * a room keeps its own earlier document, which undo can still reach. A stored document's tab drops
+ * its own copy's pages once it follows its room (`dropLayersOutsideRoom`).
  */
 export function keepSharedLayers(shared: SharedTree, graph: SceneGraph, edit: LocalEdit): void {
   const rootId = shared.rootId

@@ -301,20 +301,32 @@ secrets.
     A save that patches the opened file keeps those pages' records, so the upload holds a page twice: the room's, and
     the window's older copy beside it.
 - **Why we change it:** on Dec 15 an approved design gained such a revision from a window only looked at. It held its
-  main page twice, the approved one and the window's older copy, and the file named the design as that copy had.
-- **What it does:** the room's document data is applied as the room's: with the window's graph sync off and, in a
-  stored document's window, adopted, as the room's layers are, so it is neither sent back nor counted. A stored
-  document's window that follows its room also drops what the room doesn't hold under the root its own copy had. That
-  root stays, as the file's document record. A real edit counts and is saved as before.
-- **The limits:** the window still joins the new room without reading the newer version first (`startCloudRoom`,
-  `src/app/cloud/rooms/live.ts`), so its reader still holds the older file. When someone edits there, the window's
-  save can still take a page the room holds no layers for from that older file. Reading the newer version before
-  joining would close that, but a window with unsaved offline edits needs a choice made for them first.
+  main page twice: the approved one, and the window's older copy.
+- **What it does:** the room's document data is applied as the room's layers are: outside any edit in progress, with the
+  window's graph sync off and, in a stored document's window, adopted, so it is neither sent back, nor counted, nor
+  undone with the window's own edit. A stored document's window that follows its room also drops what the room doesn't
+  hold under the root its own copy had. That root stays, as the file's document record. A real edit counts and is
+  saved as before.
+- **The limits:**
+  - The window still joins the new room without reading the newer version first (`startCloudRoom`,
+    `src/app/cloud/rooms/live.ts`), so its reader still holds the older file. When someone edits there, the window's
+    save can still take a page the room holds no layers for from that older file. Reading the newer version before
+    joining would close that, but a window with unsaved offline edits needs a choice made for them first.
+  - Until then, what the person drew on the pages of the window's own copy, offline or while the room was on its way,
+    is dropped when the window follows the room. It never reached the room or a save before this change either.
+  - The name is not this change's. That revision's file also named the design as it was before its approval (its
+    `meta.json`, never the server's name for it). One way to that, read but not run: a window a restore moves reloads
+    the restored version under the name it showed (`reloadStorageDocumentInTab`, `src/app/tabs/open/storage.ts`), and
+    the first window in the new room gives the room its own name (`shareDocument`, `src/app/collab/session.ts`), which
+    every window there then shows and saves.
 - **The setting:** none; this is a fix. If upstream fixes it, take theirs and drop this change.
 - **The files:** `packages/collab/src/document/sync.ts` (`takeFromRoom`), `src/app/collab/session.ts` (`takeFromRoom`,
-  `ownRootId`), `packages/collab/src/graph-sync.ts` (`dropLayersOutsideRoom`), and the tests
-  `tests/integration/collab/cloud/older-copy.test.ts` (three cases, one of them guarding the other way: an edit made
-  there still counts) with `tests/helpers/collab/relay-server.ts` and `tests/helpers/collab/cloud.ts` (a room's epoch).
+  `ownRootId`), `packages/collab/src/graph-sync.ts` (`dropLayersOutsideRoom`), the comment of `keepSharedLayers`
+  (`packages/collab/src/shared-tree/sync.ts`), and the tests: `tests/integration/collab/cloud/older-copy.test.ts`
+  (four cases, two of them guarding the other way: an edit made there, and a change to the document's data, still
+  count), with `tests/helpers/collab/relay-server.ts` and `tests/helpers/collab/cloud.ts` (a room's epoch), and one
+  case in `tests/app/collab/agent-edits.test.ts` (a collaborator's change to the document's data stays out of an
+  agent's undo step).
 
 ## What still reaches outside
 

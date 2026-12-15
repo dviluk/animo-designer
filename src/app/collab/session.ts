@@ -175,14 +175,15 @@ export function openRoomSession({
   let suppressGraphSync = false
   const adopt = (apply: () => void) => (holdsDocument ? store.adoptChanges(apply) : apply())
   /**
-   * Applies what the room brings as the room's: with this tab's graph sync off, so it is neither
-   * written back nor counted as this tab's edit, and adopted by a tab that holds the document.
+   * Applies what the room brings as the room's: outside any edit in progress, with this tab's graph
+   * sync off, so it is neither written back nor counted as this tab's edit, nor undone with one, and
+   * adopted by a tab that holds the document.
    */
   function takeFromRoom(apply: () => void) {
     const suppressed = suppressGraphSync
     suppressGraphSync = true
     try {
-      adopt(apply)
+      store.graph.runOutsideEdits(() => adopt(apply))
     } finally {
       suppressGraphSync = suppressed
     }
@@ -242,13 +243,15 @@ export function openRoomSession({
     // The room's document is what a stored document's tab shows once the room holds it.
     if (holdsDocument && hasDocument.value && rootId !== undefined && !followsRoom) {
       followsRoom = true
+      const suppressed = suppressGraphSync
       suppressGraphSync = true
       try {
-        // What the person drew while the room loaded is theirs; the rest is the file's copy.
+        // What the person drew on the room's pages while the room loaded is theirs; the rest, the
+        // pages of the tab's own copy among it, is the file's copy.
         sync.syncHeldBackEdits()
         adopt(() => sync.dropLayersOutsideRoom(ownRootId))
       } finally {
-        suppressGraphSync = false
+        suppressGraphSync = suppressed
       }
     }
     if (hasDocument.value) documentSync.follow()
