@@ -13,7 +13,7 @@ import {
 import { omit } from 'es-toolkit/object'
 import * as v from 'valibot'
 
-import type { SceneNode } from '@open-pencil/scene-graph'
+import type { DocumentKind, SceneNode } from '@open-pencil/scene-graph'
 import {
   MAX_FONT_SIZE,
   MAX_LAYOUT_ANGLE,
@@ -22,6 +22,7 @@ import {
   MAX_LAYOUT_SPACING
 } from '@open-pencil/scene-graph/layout'
 import { errorMessage } from '@open-pencil/std/errors'
+import { MINUTE_MS } from '@open-pencil/std/timing'
 
 import type { FigmaAPI, FigmaNodeProxy } from '#core/figma-api'
 import type { FigmaFontNameInput } from '#core/figma-api/fonts/names'
@@ -42,7 +43,15 @@ export type ToolCapability =
 
 export type ToolExecution =
   | { kind: 'sync'; mutation: 'none' | 'view' | 'properties' | 'document' }
-  | { kind: 'async'; mutation: 'none' | 'view' | 'document' }
+  | {
+      kind: 'async'
+      mutation: 'none' | 'view' | 'document'
+      /**
+       * How long a call from outside the app, as over MCP or the CLI, may run, in milliseconds,
+       * for a tool that waits on a model or a page longer than calls usually take.
+       */
+      deadline?: number
+    }
 
 export type ToolInterface = 'mcp' | 'ai' | 'webmcp'
 export type ToolExposure = Partial<Record<ToolInterface, boolean>>
@@ -56,6 +65,11 @@ interface ToolMetadata {
   inputExposure: Readonly<Partial<Record<string, ToolExposure>>>
   capabilities: readonly ToolCapability[]
   availability: 'default' | 'eval'
+  /**
+   * The documents the tool is for, such as decks for the slide tools, or null for every one.
+   * An agent sees it only while such a document is open, so it costs no context elsewhere.
+   */
+  documentKinds: readonly DocumentKind[] | null
 }
 
 export interface ToolDef extends ToolMetadata {
@@ -73,15 +87,23 @@ export interface ToolDef extends ToolMetadata {
 
 type ToolDefinitionMetadata = Omit<
   ToolMetadata,
-  'exposure' | 'inputExposure' | 'capabilities' | 'availability'
+  'exposure' | 'inputExposure' | 'capabilities' | 'availability' | 'documentKinds'
 > &
-  Partial<Pick<ToolMetadata, 'exposure' | 'capabilities' | 'availability'>>
+  Partial<Pick<ToolMetadata, 'exposure' | 'capabilities' | 'availability' | 'documentKinds'>>
 
 export function defineTool<P extends v.ObjectEntries, R>(
   def: ToolDefinitionMetadata & {
     input: v.StrictObjectSchema<P, undefined>
     inputExposure?: Partial<Record<keyof P & string, ToolExposure>>
     execution: ToolExecution & (R extends PromiseLike<unknown> ? { kind: 'async' } : unknown)
+    /**
+     * What a call reads asynchronously before it runs, so its `execute` stays synchronous, such
+     * as Markdown, which Comark reads; it runs before the fonts are collected.
+     */
+    prepare?: (
+      figma: FigmaAPI,
+      args: v.InferOutput<v.StrictObjectSchema<P, undefined>>
+    ) => Promise<void>
     /** The fonts a call's text edits need loaded first; text edits refuse unloaded fonts. */
     fonts?: (
       figma: FigmaAPI,
@@ -99,15 +121,17 @@ export function defineTool<P extends v.ObjectEntries, R>(
       toolChangesDocument(def) ? 'document:write' : 'document:read'
     ],
     availability: def.availability ?? 'default',
+    documentKinds: def.documentKinds ?? null,
     get mutates() {
       return def.execution.mutation !== 'none'
     },
     async loadFonts(figma, args) {
-      if (!fonts) return
+      if (!fonts && !def.prepare) return
       // Wrong arguments are for `execute` to report.
       const parsed = v.safeParse(def.input, args)
       if (!parsed.success) return
-      for (const font of fonts(figma, parsed.output)) await figma.loadFontAsync(font)
+      await def.prepare?.(figma, parsed.output)
+      for (const font of fonts?.(figma, parsed.output) ?? []) await figma.loadFontAsync(font)
     },
     execute: (figma, args) => def.execute(figma, parseToolArgs(def.name, def.input, args))
   }
@@ -129,12 +153,30 @@ export function parseToolArgs<S extends v.GenericSchema>(
   throw new Error(`Invalid arguments for ${name}:\n${v.summarize(result.issues)}`)
 }
 
+/** The `deadline` of a tool that waits on a model or renders a web page. */
+export const SLOW_TOOL_DEADLINE_MS = 5 * MINUTE_MS
+
+/** How long a call from outside the app may run when the tool sets its own limit. */
+export function toolDeadline(def: Pick<ToolDef, 'execution'>): number | undefined {
+  return def.execution.kind === 'async' ? def.execution.deadline : undefined
+}
+
 export function toolChangesDocument(def: Pick<ToolDef, 'execution'>): boolean {
   return def.execution.mutation === 'properties' || def.execution.mutation === 'document'
 }
 
 export function isToolExposed(def: Pick<ToolDef, 'exposure'>, target: ToolInterface): boolean {
   return def.exposure[target] !== false
+}
+
+/** Whether a tool is for any of these open documents: one for every document always is. */
+export function isToolForDocuments(
+  def: Pick<ToolDef, 'documentKinds'>,
+  open: Iterable<DocumentKind>
+): boolean {
+  if (!def.documentKinds) return true
+  const kinds = new Set(open)
+  return def.documentKinds.some((kind) => kinds.has(kind))
 }
 
 export function toolInputFor(

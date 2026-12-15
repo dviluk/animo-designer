@@ -20,7 +20,7 @@ import {
   roomDocumentData,
   type YDocumentData
 } from '../document/sync'
-import { DOCUMENT_NODE_FIELDS, encodeNodeForYjs } from '../node-codec'
+import { DOCUMENT_NODE_FIELDS, encodeNodeForYjs } from '../node/codec'
 import { writeRecord } from '../records'
 import {
   treeMeta,

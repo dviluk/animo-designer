@@ -8,7 +8,7 @@ import { data } from './repository.data'
 
 /**
  * The repository beside the editor's button, with its stars as GitHub counted them at build; the
- * header shows it from 1180px wide (`Layout.vue`).
+ * header shows it from 1320px wide (`Layout.vue`).
  */
 const { lang, localeIndex } = useData()
 const messages = computed(
@@ -76,5 +76,10 @@ const label = computed(() =>
 .star {
   width: 13px;
   height: 13px;
+}
+
+/* Lucide draws the star as an outline on its path, so the fill goes there. */
+.star :deep(path) {
+  fill: currentColor;
 }
 </style>

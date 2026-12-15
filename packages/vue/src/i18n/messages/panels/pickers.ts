@@ -1,13 +1,10 @@
 import { count, params } from '@nanostores/i18n'
 
-/**
- * Messages of the `panels` namespace for the font, icon, and stock photo pickers, and the color
- * editor.
- */
+/** Messages for the font, icon, and stock photo pickers, and the color editor. */
 export const pickerPanelMessageDefaults = {
-  searchFonts: 'Search fonts...',
+  searchFonts: 'Search fonts…',
   noFontsFound: 'No fonts found',
-  searchIcons: 'Search icons...',
+  searchIcons: 'Search icons…',
   searchingIcons: 'Searching…',
   loadingIcons: 'Loading icons…',
   loadingIconSets: 'Loading icon sets…',
@@ -17,14 +14,14 @@ export const pickerPanelMessageDefaults = {
   insertIconFailed: 'The icon could not be inserted.',
   iconSet: 'Icon set',
   allIconSets: 'All icon sets',
-  searchIconSets: 'Search icon sets...',
+  searchIconSets: 'Search icon sets…',
   noIconSetsFound: 'No icon sets found',
   recentIcons: 'Recent',
   iconsInFile: 'In this file',
   otherIconSets: 'Other',
   /** The image fill's button that fills it with a photo from Unsplash or Pexels. */
   stockPhoto: 'Stock photo',
-  searchPhotos: 'Search photos...',
+  searchPhotos: 'Search photos…',
   noPhotosFound: 'No photos found',
   photoSearchHint: params('Type to search free photos on {service}'),
   photoSearchFailed: params('{service} could not be searched. Check your connection and key.'),

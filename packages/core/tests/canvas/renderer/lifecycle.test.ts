@@ -9,6 +9,8 @@ import { createImageFilterCache, createMaskFilterCache } from '#core/canvas/effe
 import { createGlassMapCache } from '#core/canvas/glass/map'
 import { createRendererImages } from '#core/canvas/images/state'
 import { IssueMarkerStage } from '#core/canvas/issues/stage'
+import { createMeshCache } from '#core/canvas/mesh/fill'
+import { LayoutGridOverlay } from '#core/canvas/overlays/layout-grids'
 import type { NodeEditPaints } from '#core/canvas/overlays/node-edit'
 import { createDashEffectCache } from '#core/canvas/overlays/outline'
 import { NodePathCaches } from '#core/canvas/paths/cache'
@@ -138,6 +140,7 @@ function createRenderer() {
     penVertexStroke: deletable<Paint>(),
     imageFilterCache: createImageFilterCache(),
     glassMaps: createGlassMapCache(),
+    meshes: createMeshCache(),
     dashEffects: createDashEffectCache(),
     shaders: createCompiledShaders(),
     maskFilterCache: createMaskFilterCache(),
@@ -147,6 +150,7 @@ function createRenderer() {
     nodePictures: new Map(),
     renderedBounds: new RenderedBoundsCache(),
     issueMarkerStage: new IssueMarkerStage(),
+    layoutGrids: new LayoutGridOverlay(),
     wholeScene: createWholeScenePicture(),
     tiledScene: asDouble<SkiaRenderer['tiledScene']>({ destroy: mock() }),
     labelParagraphCache: asDouble<SkiaRenderer['labelParagraphCache']>({ clear: mock() }),

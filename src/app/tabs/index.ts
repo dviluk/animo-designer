@@ -21,6 +21,7 @@ import {
   tabCount
 } from '@/app/tabs/state'
 
+export { isTabIdFromAnotherPageLoad } from '@/app/tabs/id'
 export { openFileInNewTab } from '@/app/tabs/open/file'
 export { readFigBytes } from '@/app/tabs/open/fig'
 export {
@@ -28,15 +29,17 @@ export {
   listRecoverySnapshots,
   restoreRecoverySnapshot
 } from '@/app/tabs/open/recovery'
-export { onTabDocumentReplaced } from '@/app/tabs/open/show'
+export { onTabDocumentReplaced, onTabDocumentShown } from '@/app/tabs/open/show'
 export { openStorageDocumentInNewTab, reloadStorageDocumentInTab } from '@/app/tabs/open/storage'
 export {
   activeTab,
   allTabs,
   closeTab,
   createDocumentTab,
+  createDocumentTabWith,
   createHomeTab,
   createTab,
+  documentStores,
   ensureHomeTab,
   getActiveStore,
   getActiveTabId,

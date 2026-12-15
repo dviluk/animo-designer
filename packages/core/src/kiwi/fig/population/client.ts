@@ -3,7 +3,11 @@ import { randomHex } from '@open-pencil/std/random'
 
 import { figArchive, releaseFigArchive } from '#core/kiwi/fig/session/archive/access'
 import { archiveChanges, trackArchiveChanges } from '#core/kiwi/fig/session/archive/changes'
-import { updateReaderRecovery, releaseReaderRecovery } from '#core/kiwi/fig/session/document-state'
+import {
+  registerReaderWorkerStop,
+  releaseReaderRecovery,
+  updateReaderRecovery
+} from '#core/kiwi/fig/session/document-state'
 import type {
   FigSessionLoadRequest,
   FigSessionRequest,
@@ -57,10 +61,14 @@ function emitTelemetry(detail: FigPopulationWorkerTelemetry): void {
   globalThis.dispatchEvent(new CustomEvent('openpencil:fig-population-worker', { detail }))
 }
 
+/** The parts of a worker and of its port this client uses. */
+type PopulationWorkerHandle = Pick<Worker, 'postMessage' | 'terminate' | 'onerror' | 'onmessage'>
+type PopulationWorkerPort = Pick<MessagePort, 'postMessage' | 'start' | 'close' | 'onmessage'>
+
 export function registerFigPopulationWorker(
   graph: SceneGraph,
-  worker: Worker,
-  port?: MessagePort,
+  worker: PopulationWorkerHandle,
+  port?: PopulationWorkerPort,
   stopWorker?: () => void
 ): void {
   if (graph.nodes.size > MAX_FIG_POPULATION_WORKER_NODES) {
@@ -74,6 +82,7 @@ export function registerFigPopulationWorker(
   }
   const client = createPopulationWorkerClient(graph, worker, port, stopWorker)
   populationWorkers.set(graph, client)
+  registerReaderWorkerStop(graph, () => stopFigReaderWorker(graph))
   emitTelemetry({ event: 'registered' })
 }
 
@@ -154,7 +163,11 @@ export function releaseFigPopulationWorker(graph: SceneGraph): void {
 }
 
 export interface FigPopulationWorker {
-  populate: (pageId: string, signal?: AbortSignal) => Promise<boolean | null>
+  /**
+   * Loads a page in the worker. `onEnd` runs once its layers are all applied here or taken back,
+   * which may be after an aborted call has rejected: the worker loads into its copy all the same.
+   */
+  populate: (pageId: string, signal?: AbortSignal, onEnd?: () => void) => Promise<boolean | null>
   /**
    * Builds components no page brought, such as variants of a set no instance uses, in the
    * worker: false when one needs a layer the user deleted, null when the worker cannot.
@@ -176,8 +189,8 @@ export interface FigPopulationWorker {
 
 /** A worker too large to load pages through; one nothing else holds is disposed with it. */
 function createRetiredWorker(
-  worker: Worker,
-  port: MessagePort,
+  worker: PopulationWorkerHandle,
+  port: PopulationWorkerPort,
   stopWorker?: () => void
 ): FigPopulationWorker {
   const sharedWorker = !!stopWorker
@@ -192,7 +205,10 @@ function createRetiredWorker(
     worker.terminate()
   }
   return {
-    populate: () => Promise.resolve(null),
+    populate: (_pageId, _signal, onEnd) => {
+      onEnd?.()
+      return Promise.resolve(null)
+    },
     loadComponents: () => Promise.resolve(null),
     buildUnit: () => Promise.resolve(null),
     // A worker that also serves the archive stops through the archive, which carries on without it.
@@ -213,8 +229,8 @@ export function createFigPopulationWorker(graph: SceneGraph): FigPopulationWorke
  */
 export function createPopulationWorkerClient(
   graph: SceneGraph,
-  worker: Pick<Worker, 'postMessage' | 'terminate' | 'onerror' | 'onmessage'>,
-  port?: Pick<MessagePort, 'postMessage' | 'start' | 'close' | 'onmessage'>,
+  worker: PopulationWorkerHandle,
+  port?: PopulationWorkerPort,
   stopWorker?: () => void
 ): FigPopulationWorker {
   const sharedWorker = !!stopWorker
@@ -225,6 +241,8 @@ export function createPopulationWorkerClient(
       resolve: (value: boolean | null) => void
       /** For a load that reached the graph but could not be announced, or finished, whole. */
       reject: (error: unknown) => void
+      /** Runs once the load's layers are all applied or taken back. */
+      end: () => void
       abort?: () => void
       revision: number
       startedAt: number
@@ -246,6 +264,7 @@ export function createPopulationWorkerClient(
     for (const request of pending.values()) {
       clearTimeout(request.timeout)
       request.abort?.()
+      request.end()
       request.resolve(null)
     }
     pending.clear()
@@ -319,6 +338,7 @@ export function createPopulationWorkerClient(
     if (stale || result.baseRevision !== request.revision) {
       pending.delete(result.requestId)
       emitTelemetry({ event: 'stale', reason: 'graph-mutation' })
+      request.end()
       return request.resolve(null)
     }
     const applyStartedAt = performance.now()
@@ -341,6 +361,7 @@ export function createPopulationWorkerClient(
       if (result.checkpoint) updateReaderRecovery(graph, result.checkpoint)
     } catch {
       pending.delete(result.requestId)
+      request.end()
       fail()
       return request.resolve(null)
     }
@@ -354,8 +375,10 @@ export function createPopulationWorkerClient(
         for (const id of rebase.staleInstances) graph.syncInstance(id)
       })
     } catch (error) {
+      request.end()
       return request.reject(error)
     }
+    request.end()
     // The page is loaded either way; a listener's error reaches the caller as a load here
     // reports it (`CommittedGraphEventError`), so nothing loads the page again.
     if (deliveryError) request.reject(deliveryError)
@@ -379,8 +402,10 @@ export function createPopulationWorkerClient(
   /** Sends a load whose layers come back as a page's do, and applies them as they arrive. */
   function load(
     request: (requestId: string, baseRevision: number) => FigSessionLoadRequest,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    end: () => void = () => undefined
   ): Promise<boolean | null> {
+    if (signal?.aborted || stale) end()
     signal?.throwIfAborted()
     if (stale) return Promise.resolve(null)
     const requestId = randomHex()
@@ -399,6 +424,7 @@ export function createPopulationWorkerClient(
       pending.set(requestId, {
         resolve,
         reject,
+        end,
         abort: () => signal?.removeEventListener('abort', abort),
         revision: baseRevision,
         startedAt: performance.now(),
@@ -409,10 +435,11 @@ export function createPopulationWorkerClient(
     })
   }
   return {
-    populate: (pageId, signal) =>
+    populate: (pageId, signal, onEnd) =>
       load(
         (requestId, baseRevision) => ({ type: 'populate', requestId, baseRevision, pageId }),
-        signal
+        signal,
+        onEnd
       ),
     loadComponents: (componentIds, signal) =>
       load(

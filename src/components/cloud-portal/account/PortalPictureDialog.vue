@@ -5,7 +5,7 @@ import { computed, ref, useTemplateRef, watch } from 'vue'
 
 import type { Size } from '@open-pencil/scene-graph/primitives'
 import { focusStyles } from '@open-pencil/theme'
-import { useCloudPortalMessages } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import {
   centredCrop,
@@ -41,7 +41,7 @@ const {
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ save: [picture: Blob] }>()
 
-const messages = useCloudPortalMessages()
+const messages = useMessages('cloud/portal')
 const url = useObjectUrl(() => file)
 const image = useTemplateRef<HTMLImageElement>('image')
 const size = ref<Size | null>(null)
@@ -56,7 +56,8 @@ watch(url, () => {
 
 const zoom = computed({
   get: () => [crop.value.zoom],
-  set: ([next]) => {
+  set: (values: number[] | undefined) => {
+    const next = values?.[0]
     if (size.value && next !== undefined) {
       crop.value = zoomCrop(size.value, FRAME, crop.value, next)
     }

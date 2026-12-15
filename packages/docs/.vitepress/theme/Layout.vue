@@ -1,16 +1,50 @@
 <script setup lang="ts">
+import { useData } from 'vitepress'
 import DefaultTheme from 'vitepress/theme'
+import { onMounted, watch } from 'vue'
 
 import GitHubButton from './site/GitHubButton.vue'
 import OpenAppButton from './site/OpenAppButton.vue'
+import ShortcutsSetting from './site/ShortcutsSetting.vue'
 import SiteFooter from './site/SiteFooter.vue'
+import SupportBanner from './site/SupportBanner.vue'
 import ThemeButton from './site/ThemeButton.vue'
+
+const { page, site } = useData()
+
+/*
+ * Some sections, such as Cloud, are English only. The built site redirects a translated address
+ * with no page to the English one (`locales/fallbacks.ts`); this does the same where those rules
+ * are not served, such as the dev server.
+ */
+onMounted(() =>
+  watch(
+    () => page.value.isNotFound,
+    (missing) => {
+      if (!missing) return
+      const locale = Object.keys(site.value.locales).find(
+        (key) => key !== 'root' && location.pathname.startsWith(`/${key}/`)
+      )
+      if (!locale) return
+      // Resolved on this site, so a path such as `/de//example.org` can't lead elsewhere.
+      const english = new URL(location.pathname.slice(locale.length + 1), location.origin)
+      // The whole URL, not its path, so a path that starts with `//` stays a path here.
+      english.hash = location.hash
+      if (english.origin === location.origin) location.replace(english.href)
+    },
+    { immediate: true }
+  )
+)
 </script>
 
-<!-- The default layout with the editor as the header's button, GitHub and the theme beside it,
-     and the site footer in place of VitePress's one-line footer. -->
+<!-- The default layout with the donation banner above the header, the editor as the header's
+     button, GitHub and the theme beside it, and the site footer in place of VitePress's one-line
+     footer. -->
 <template>
   <DefaultTheme.Layout>
+    <template #layout-top>
+      <SupportBanner />
+    </template>
     <template #nav-bar-content-after>
       <ThemeButton />
       <GitHubButton />
@@ -18,6 +52,9 @@ import ThemeButton from './site/ThemeButton.vue'
     </template>
     <template #nav-screen-content-after>
       <OpenAppButton place="screen" />
+    </template>
+    <template #sidebar-nav-after>
+      <ShortcutsSetting />
     </template>
     <template #layout-bottom>
       <SiteFooter />
@@ -27,7 +64,7 @@ import ThemeButton from './site/ThemeButton.vue'
 
 <style>
 /*
- * From 1180px the header shows its settings as icons, instead of folding them into ⋯ below 1280px
+ * From 1320px the header shows its settings as icons, instead of folding them into ⋯ below 1280px
  * as VitePress does: language, theme, and Discord, each a tile on hover, then the GitHub and
  * editor buttons. VitePress's theme switch gives way to the icon. Narrower, there is no room for
  * them beside the links, and VitePress's own ⋯ and menu stay.
@@ -37,7 +74,7 @@ import ThemeButton from './site/ThemeButton.vue'
   display: none;
 }
 
-@media (min-width: 1180px) {
+@media (min-width: 1320px) {
   .VPNavBar .content-body .theme-button,
   .VPNavBar .content-body .github {
     display: inline-flex;
@@ -78,16 +115,9 @@ import ThemeButton from './site/ThemeButton.vue'
     order: 5;
   }
 
-  /* The links a little closer, and search as its icon until 1400px, so the longest locales fit. */
+  /* The links a little closer, so the longest locales fit beside the full search box. */
   .VPNavBar .VPNavBarMenuLink {
     padding: 0 10px;
-  }
-
-  @media (max-width: 1399px) {
-    .VPNavBar .VPNavBarSearchButton .text,
-    .VPNavBar .VPNavBarSearchButton .keys {
-      display: none;
-    }
   }
 
   /* One divider, between the links and the icons; the rest would fall between hidden items. */

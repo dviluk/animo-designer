@@ -7,7 +7,7 @@ import {
 } from 'reka-ui'
 import { computed, ref } from 'vue'
 
-import { useDesignCheckMessages } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import AppButton from '@/components/ui/button/AppButton.vue'
 import IconButton from '@/components/ui/button/IconButton.vue'
@@ -30,12 +30,14 @@ const emit = defineEmits<{
   openRow: [row: IssueRowView]
   hoverRow: [row: IssueRowView | null]
   fix: [row: IssueRowView]
+  ignore: [row: IssueRowView]
+  restore: [row: IssueRowView]
   fixAll: []
   turnOff: []
   showMore: []
 }>()
 
-const messages = useDesignCheckMessages()
+const messages = useMessages('design-check')
 const styles = designCheck()
 const menuCls = useMenuUI({ content: 'min-w-40' })
 const itemCls = menuItem({ justify: 'start' })
@@ -95,11 +97,13 @@ const hiddenCount = computed(() => group.count - group.rows.length)
     <ul :class="styles.rows()">
       <IssueRow
         v-for="row in group.rows"
-        :key="row.issue.id"
+        :key="row.key"
         :row="row"
         @open="emit('openRow', row)"
         @hover="(hovered) => emit('hoverRow', hovered ? row : null)"
         @fix="emit('fix', row)"
+        @ignore="emit('ignore', row)"
+        @restore="emit('restore', row)"
       />
     </ul>
     <AppButton

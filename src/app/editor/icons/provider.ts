@@ -87,7 +87,7 @@ export function appIconMatcher(renderer: SkiaRenderer, signal?: AbortSignal): Ic
  * downloads whaticon's index from a CDN, and only the bundled Lucide set could match.
  */
 export function importIconMatcher(
-  editor: Editor,
+  editor: Pick<Editor, 'renderer'>,
   signal?: AbortSignal,
   localIcons = LOCAL_ICONS
 ): IconMatcher | undefined {

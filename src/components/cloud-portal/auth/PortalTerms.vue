@@ -2,13 +2,13 @@
 import { computed } from 'vue'
 
 import type { CloudLegalDiscovery } from '@open-pencil/cloud/contract'
-import { useCloudPortalMessages } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import { portalForm, portalPublic } from '@/components/cloud-portal/ui'
+import LinkedText from '@/components/links/LinkedText.vue'
 import AppButton from '@/components/ui/button/AppButton.vue'
 import AppAlert from '@/components/ui/feedback/AppAlert.vue'
 
-import PortalLinkedText from '../layout/PortalLinkedText.vue'
 import { legalLinks, termsDescription } from './legal'
 import PortalNotice from './PortalNotice.vue'
 
@@ -34,7 +34,7 @@ const emit = defineEmits<{ accept: []; decline: []; leave: [] }>()
 const ui = portalPublic()
 // The aside's action, styled as signing in's own "Sign in" link.
 const form = portalForm({ size: 'lg' })
-const messages = useCloudPortalMessages()
+const messages = useMessages('cloud/portal')
 const description = computed(() => termsDescription(messages.value, legal, host))
 const links = computed(() => legalLinks(messages.value, legal))
 </script>
@@ -45,7 +45,7 @@ const links = computed(() => legalLinks(messages.value, legal))
       <icon-lucide-scroll-text class="size-6" />
     </template>
     <template #description>
-      <PortalLinkedText :text="description" :links="links" :link-class="ui.inlineLink()" />
+      <LinkedText :text="description" :links="links" :link-class="ui.inlineLink()" />
     </template>
     <AppAlert v-if="error" tone="error" :heading="error" />
     <template #actions>

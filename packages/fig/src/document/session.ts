@@ -4,10 +4,10 @@ import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
 import type { MaterializedComponentOccurrence } from '../instance-overrides/source-children'
+import { parentIdOf } from '../instance-overrides/source-index'
 import { figArchiveRecordInfo, type FigArchiveRecordInfo } from '../record-patch'
 import {
   checkpointComponent,
-  deletedComponentOccurrence,
   restoreComponentCheckpoint,
   type ComponentCheckpoint
 } from './component/checkpoint'
@@ -41,27 +41,52 @@ export interface FigSessionCheckpoint {
 }
 
 /**
+ * The layers inside a component down to the instances it nests, whose contents are no records,
+ * by the record each was built for.
+ */
+function* componentRecordLayers(component: ComponentCheckpoint): Generator<[string, string]> {
+  const instances: string[][] = []
+  for (const entry of component.nodes) {
+    const sourceId = entry.path.at(-1)
+    if (!sourceId) continue
+    const inInstance = instances.some(
+      (prefix) =>
+        prefix.length < entry.path.length && prefix.every((id, index) => entry.path[index] === id)
+    )
+    if (inInstance) continue
+    yield [sourceId, entry.nodeId]
+    if (entry.mainComponentId !== null) instances.push(entry.path)
+  }
+}
+
+/**
  * The layer each archive record became, by record GUID: layers, pages, instances, and the
- * layers inside components down to the instances they nest, whose contents are no records.
+ * layers inside components down to the instances they nest. A record stays with the layer the
+ * reader gave it, as a layer the user moved out of a component keeps its record when the
+ * component is built again (`figCheckpointNewLayers`).
  */
 export function figCheckpointRecords(checkpoint: FigSessionCheckpoint): Map<string, string> {
   const records = new Map(checkpoint.sources)
   for (const [componentId, component] of checkpoint.components) {
     records.set(componentId, component.rootId)
-    const instances: string[][] = []
-    for (const entry of component.nodes) {
-      const sourceId = entry.path.at(-1)
-      if (!sourceId) continue
-      const inInstance = instances.some(
-        (prefix) =>
-          prefix.length < entry.path.length && prefix.every((id, index) => entry.path[index] === id)
-      )
-      if (inInstance) continue
-      records.set(sourceId, entry.nodeId)
-      if (entry.mainComponentId !== null) instances.push(entry.path)
-    }
+    for (const [sourceId, nodeId] of componentRecordLayers(component))
+      if (!records.has(sourceId)) records.set(sourceId, nodeId)
   }
   return records
+}
+
+/**
+ * Layers a component build made for records other layers keep, such as the place of a layer the
+ * user moved out of a component built again: new layers, which no archive record is.
+ */
+export function figCheckpointNewLayers(checkpoint: FigSessionCheckpoint): string[] {
+  const sources = new Map(checkpoint.sources)
+  return checkpoint.components.flatMap(([, component]) =>
+    [...componentRecordLayers(component)].flatMap(([sourceId, nodeId]) => {
+      const holder = sources.get(sourceId)
+      return holder !== undefined && holder !== nodeId ? [nodeId] : []
+    })
+  )
 }
 
 export interface FigSessionResume {
@@ -69,28 +94,18 @@ export interface FigSessionResume {
   checkpoint: FigSessionCheckpoint
 }
 
-/**
- * `deleted` gains each checkpointed component whose layer was deleted since, as by another window
- * in a room, with its entry: it stays deleted, no load builds it again, and later checkpoints keep
- * its entry, so a save still writes its records deleted. One whose layer comes back is restored
- * from its entry before the next load (`reviveComponents`).
- */
 function restoreAssemblyState(
   resume: FigSessionResume,
   reader: ReturnType<typeof createDocumentReader>,
-  options: DocumentAssemblyOptions,
-  deleted: Map<string, ComponentCheckpoint>
+  options: DocumentAssemblyOptions
 ): AssemblyState {
   const { graph, checkpoint } = resume
   const components = new Map<string, MaterializedComponentOccurrence>()
   for (const [id, entry] of checkpoint.components) {
-    const occurrence = reader.readComponent(id, options)
-    if (graph.getNode(entry.rootId)) {
-      components.set(id, restoreComponentCheckpoint(graph, occurrence, entry))
-      continue
-    }
-    components.set(id, deletedComponentOccurrence(occurrence, entry))
-    deleted.set(id, entry)
+    // A main component deleted since the checkpoint has no layers left to restore. A page whose
+    // instances still use it builds it again on the internal page, as a live session does.
+    if (!graph.getNode(entry.rootId)) continue
+    components.set(id, restoreComponentCheckpoint(graph, reader.readComponent(id, options), entry))
   }
   return {
     graph,
@@ -100,10 +115,13 @@ function restoreAssemblyState(
     sources: new Map(checkpoint.sources),
     componentIds: new Map(checkpoint.componentIds),
     savedSizeNodes: new Set(checkpoint.savedSizeNodeIds),
-    propertyCopies: (sourceId) => reader.propertyCopies(sourceId)
+    propertyCopies: (sourceId) => reader.propertyCopies(sourceId),
+    keyframeTrack: (trackId) => reader.keyframeTrack(trackId),
+    motionPreset: (instanceId) => reader.motionPreset(instanceId)
   }
 }
 
+/** The graph's images are views of `bytes`, which nothing may write to once the session has it. */
 export function createFigDocumentSession(
   bytes: ArrayBuffer,
   options: DocumentAssemblyOptions = {},
@@ -111,9 +129,8 @@ export function createFigDocumentSession(
 ) {
   const archive = createArchiveDocumentReader(bytes, new Set())
   const sessionOptions = withArchiveImages(options, archive.images)
-  const deletedComponents = new Map<string, ComponentCheckpoint>()
   const state: AssemblyState = resume
-    ? restoreAssemblyState(resume, archive.reader, sessionOptions, deletedComponents)
+    ? restoreAssemblyState(resume, archive.reader, sessionOptions)
     : materializeReader(archive.reader, archive.blobs, sessionOptions)
   state.graph.figKiwiVersion = archive.figKiwiVersion
   // A resumed session runs on the open graph, whose kind may have changed since it was read.
@@ -132,28 +149,33 @@ export function createFigDocumentSession(
     isBuilt: (id) => state.components.has(id),
     header: (id) => archive.reader.recordHeader(id)
   })
-  const isDeleted = (layerId: string | undefined): boolean =>
-    layerId !== undefined && !state.graph.getNode(layerId)
+  /** The page a record sits on in the file. */
+  const savedPageOf = (sourceId: string): string | undefined => {
+    const seen = new Set<string>()
+    for (let id: string | undefined = sourceId; id !== undefined && !seen.has(id);) {
+      seen.add(id)
+      const header = archive.reader.recordHeader(id)
+      if (header?.type === 'CANVAS') return id
+      id = header && parentIdOf(header)
+    }
+    return undefined
+  }
+  /**
+   * Whether a record's layer was deleted from a page no load has read, where building the record
+   * would put it back. One deleted from a loaded page stays deleted there: a main component
+   * instances still use is built on the internal page instead (`materializeReader`).
+   */
+  const deletedFromUnloadedPage = (sourceId: string, layerId: string | undefined): boolean =>
+    layerId !== undefined &&
+    !state.graph.getNode(layerId) &&
+    !loaded.has(savedPageOf(sourceId) ?? '')
   /**
    * A layer the user deleted stays deleted: nothing that nests one of its components, or that
-   * would sit inside it, is built from the file.
+   * would sit inside it, is built from the file while that would put it back.
    */
   const needsDeletedLayer = ({ contentIds, ancestorIds }: SceneDependencyClosure): boolean =>
-    [...contentIds].some((sourceId) => isDeleted(state.componentIds.get(sourceId))) ||
-    [...ancestorIds].some((sourceId) => isDeleted(state.sources.get(sourceId)))
-  /**
-   * A component the resume found deleted whose layer is back, as an undo or the room brings it
-   * back, is restored from its entry before a load reads it, so its instances find its layers,
-   * and the file's overrides on them, again.
-   */
-  const reviveComponents = (): void => {
-    for (const [id, entry] of deletedComponents) {
-      if (!state.graph.getNode(entry.rootId)) continue
-      const occurrence = archive.reader.readComponent(id, sessionOptions)
-      state.components.set(id, restoreComponentCheckpoint(state.graph, occurrence, entry))
-      deletedComponents.delete(id)
-    }
-  }
+    [...contentIds].some((id) => deletedFromUnloadedPage(id, state.componentIds.get(id))) ||
+    [...ancestorIds].some((id) => deletedFromUnloadedPage(id, state.sources.get(id)))
   /**
    * All or none: the components' joint dependencies are checked before any of them is built, and
    * the load is undone when `accept`, run once they are built, throws.
@@ -163,7 +185,6 @@ export function createFigDocumentSession(
     accept: () => void = () => undefined,
     onProgress?: () => void
   ): boolean => {
-    reviveComponents()
     const pending = ids.filter((id) => !state.components.has(id))
     if (pending.length === 0) {
       return true
@@ -176,7 +197,8 @@ export function createFigDocumentSession(
       keepContainerOrder(state, reader, reader.dependencyClosure.ancestorIds, () =>
         materializeReader(reader, archive.blobs, sessionOptions, state, {
           edited: edits.edited,
-          onProgress
+          onProgress,
+          loadedPageIds: loaded
         })
       )
       accept()
@@ -193,7 +215,7 @@ export function createFigDocumentSession(
         loadedPageIds: [...loaded],
         components: [...state.components].map(([id, component]) => [
           id,
-          deletedComponents.get(id) ?? checkpointComponent(component)
+          checkpointComponent(component)
         ]),
         savedVariants: savedVariants.bySetLayer(),
         droppedRecordIds: uniq([
@@ -256,7 +278,9 @@ export function createFigDocumentSession(
     archiveRecordInfo(): FigArchiveRecordInfo {
       recordInfo ??= figArchiveRecordInfo({
         records: archive.records,
-        blobCount: archive.blobs.length,
+        resources: archive.reader.resources,
+        slotContent: archive.reader.slotContent,
+        blobs: archive.blobs,
         imageHashes: archive.images.map(([hash]) => hash)
       })
       return recordInfo
@@ -264,7 +288,6 @@ export function createFigDocumentSession(
     /** `onProgress` is called as the load advances, so a caller can tell a slow load from a stuck one. */
     loadPage(id: string, onProgress?: () => void): void {
       if (loaded.has(id)) return
-      reviveComponents()
       const reader = archive.reader.selectPages(new Set([id]))
       const { contentIds, ancestorIds } = reader.dependencyClosure
       // On the internal canvas a switch may have built variants of a set before its page loads.
@@ -277,7 +300,8 @@ export function createFigDocumentSession(
         keepContainerOrder(state, reader, keptContainers, () => {
           materializeReader(reader, archive.blobs, sessionOptions, state, {
             edited: edits.edited,
-            onProgress
+            onProgress,
+            loadedPageIds: loaded
           })
           loaded.add(id)
         })

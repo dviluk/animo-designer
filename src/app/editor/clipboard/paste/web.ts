@@ -1,10 +1,9 @@
 import { escapeRegExp } from 'es-toolkit'
 
-import type { ClipboardSnapshot, Editor, PastedTextLink } from '@open-pencil/core'
+import type { ClipboardSnapshot, Editor, EditorUndoEntry, PastedTextLink } from '@open-pencil/core'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
-import type { UndoEntry } from '@open-pencil/scene-graph/undo'
 import { errorMessage } from '@open-pencil/std/errors'
-import { filesMessages, menuMessages } from '@open-pencil/vue/i18n'
+import { messageStores } from '@open-pencil/vue/i18n'
 
 import { loadHTMLImporter } from '@/app/document/io/importer'
 import { pageFetch } from '@/app/document/io/url/fetch'
@@ -189,11 +188,11 @@ export async function pasteHTMLAsLayers(
     snapshot = await prepareLayers(editor, markup)
   } catch (error) {
     const reason = errorMessage(error)
-    toast.error(filesMessages.get().htmlPasteFailed({ error: reason }))
+    toast.error(messageStores.files.get().htmlPasteFailed({ error: reason }))
     return true
   }
   if (!snapshot) {
-    toast.info(filesMessages.get().htmlPasteEmpty)
+    toast.info(messageStores.files.get().htmlPasteEmpty)
     return true
   }
   beforePaste?.()
@@ -238,7 +237,7 @@ export async function pasteWebClipboard(
  * Whether the paste that made `step` is still the last edit, with the text it pasted, `pastedId`,
  * selected as the paste left it. A later paste of text has the same label but is another step.
  */
-function isLastTextPaste(editor: Editor, step: UndoEntry | null, pastedId: string): boolean {
+function isLastTextPaste(editor: Editor, step: EditorUndoEntry | null, pastedId: string): boolean {
   const selected = editor.state.selectedIds
   return (
     step !== null &&
@@ -256,7 +255,7 @@ async function offerLayers(
   editor: Editor,
   clipboard: WebClipboard,
   markup: string,
-  { step, pastedId }: { step: UndoEntry | null; pastedId: string },
+  { step, pastedId }: { step: EditorUndoEntry | null; pastedId: string },
   point: Vector
 ): Promise<void> {
   if (!(await offersLayers(clipboard).catch(() => false))) return
@@ -265,8 +264,8 @@ async function offerLayers(
   const takeBackText = () => {
     if (isLastTextPaste(editor, step, pastedId)) editor.undoAction()
   }
-  toast.info(filesMessages.get().pastedAsText, {
-    label: menuMessages.get().pasteAsLayers,
+  toast.info(messageStores.files.get().pastedAsText, {
+    label: messageStores.menu.get().pasteAsLayers,
     run: (toastId) => {
       toast.remove(toastId)
       void pasteHTMLAsLayers(editor, markup, point, takeBackText)
@@ -286,7 +285,7 @@ export async function pasteClipboardAsLayers(editor: Editor, cursorPos?: Vector)
   }
   const markup = layerMarkup(clipboard)
   if (!markup) {
-    toast.info(filesMessages.get().noHTMLToPasteAsLayers)
+    toast.info(messageStores.files.get().noHTMLToPasteAsLayers)
     return
   }
   await pasteHTMLAsLayers(editor, markup, cursorPos)

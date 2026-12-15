@@ -12,7 +12,7 @@ import { computed } from 'vue'
 
 import type { TokenStylesheetFormat } from '@open-pencil/dom-css/export'
 import { useEditor } from '@open-pencil/vue'
-import { useI18n } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 import { useSceneComputed } from '@open-pencil/vue/internal/scene-computed'
 
 import { variablesStylesheet } from '@/app/editor/tokens/stylesheet'
@@ -28,9 +28,14 @@ const { collectionId, layout = 'side' } = defineProps<{
   /** `full` fills the panel behind a back button on narrow screens. */
   layout?: 'side' | 'full'
 }>()
-const emit = defineEmits<{ copy: [format: TokenStylesheetFormat]; export: [] }>()
+const emit = defineEmits<{
+  copy: [format: TokenStylesheetFormat]
+  copyDesignMarkdown: []
+  placeDesignSpec: []
+  export: []
+}>()
 
-const { variables } = useI18n()
+const variables = useMessages('variables/panel')
 const ui = computed(() => tv(outputTheme)({ layout }))
 const menu = useMenuUI({ content: 'w-60', item: 'justify-start gap-2' })
 const editor = useEditor()
@@ -83,6 +88,22 @@ const stylesheet = computedAsync(async () => {
               >
                 <icon-lucide-wind :class="menu.icon" />
                 {{ variables.copyAsTailwindTheme }}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                :class="menu.item"
+                data-test-id="variables-copy-design-md"
+                @select="emit('copyDesignMarkdown')"
+              >
+                <icon-lucide-file-text :class="menu.icon" />
+                {{ variables.copyAsDesignMarkdown }}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                :class="menu.item"
+                data-test-id="variables-place-design-md"
+                @select="emit('placeDesignSpec')"
+              >
+                <icon-lucide-file-plus :class="menu.icon" />
+                {{ variables.placeDesignMarkdownSpec }}
               </DropdownMenuItem>
               <DropdownMenuSeparator :class="menu.separator" />
               <DropdownMenuItem

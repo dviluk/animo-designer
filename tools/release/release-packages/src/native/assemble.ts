@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { readReleaseNotes } from '#release/release-notes'
+import { readReleaseNotes, releaseChangelogPath } from '#release/release-notes/read'
 import { sourceMapsAssetName } from '#release/sourcemaps/bundle'
 import { isEqual } from 'es-toolkit'
 import { decode } from 'js-base64'
@@ -31,7 +31,7 @@ const notes = await readFile(paths.notes, 'utf8')
 // A nightly has no changelog section; its notes name the commit it builds.
 const sourceNotes = nightly
   ? nightlyNotes(version, identity.sourceCommit, repository)
-  : await readReleaseNotes(join(paths.root, 'CHANGELOG.md'), version)
+  : await readReleaseNotes(await releaseChangelogPath(), version)
 if (notes !== sourceNotes) throw new Error('Release notes do not match their source')
 const config = v.parse(
   v.object({ plugins: v.object({ updater: v.object({ pubkey: v.string() }) }) }),
@@ -96,11 +96,8 @@ await writeFile(
   JSON.stringify({ version, notes, pub_date: pubDate, platforms }, null, 2)
 )
 
-// Nightlies publish no npm packages.
-const packageFiles = nightly
-  ? []
-  : (await readdir(paths.packages)).filter((name) => name.endsWith('.tgz')).sort()
-if (!nightly && packageFiles.length === 0) throw new Error('Missing npm artifacts')
+const packageFiles = (await readdir(paths.packages)).filter((name) => name.endsWith('.tgz')).sort()
+if (packageFiles.length === 0) throw new Error('Missing npm artifacts')
 
 const packages = await Promise.all(
   packageFiles.map(async (name) => ({ name, ...(await digestFile(join(paths.packages, name))) }))

@@ -55,6 +55,8 @@ export const EDITOR_COMMAND_METADATA = {
   'selection.goToMainComponent': {},
   'selection.createInstance': {},
   'selection.createSlot': { contextTestId: 'context-create-slot' },
+  'selection.setAsThumbnail': { contextTestId: 'context-set-as-thumbnail' },
+  'selection.restoreDefaultThumbnail': { contextTestId: 'context-restore-default-thumbnail' },
   'selection.wrapInAutoLayout': { shortcut: 'Shift+A' },
   'selection.toggleMask': {
     shortcut: 'Mod+Alt+M',
@@ -134,6 +136,7 @@ export const EDITOR_COMMAND_METADATA = {
   },
   'selection.outlineStroke': { contextTestId: 'context-outline-stroke' },
   'selection.moveToPage': {},
+  'view.toggleGuides': { shortcut: 'Shift+G' },
   'view.zoom100': { shortcut: 'Mod+0', aliases: ['Shift+0'] },
   'view.zoomFit': { shortcut: 'Shift+1', aliases: ['Mod+1'] },
   'view.zoomSelection': { shortcut: 'Shift+2', aliases: ['Mod+2'] },

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { RadioGroupItem, RadioGroupRoot } from 'reka-ui'
+import { RadioGroupItem, RadioGroupRoot, type AcceptableValue } from 'reka-ui'
 import { tv } from 'tailwind-variants'
 import { computed, useId } from 'vue'
 
 import type { CommentEmailSetting } from '@open-pencil/cloud/contract'
-import { useCloudPortalMessages } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import { usePortal } from '@/app/cloud-portal/context'
 import { usePortalAction, usePortalLoad } from '@/app/cloud-portal/state'
@@ -17,7 +17,7 @@ import PortalPageSkeleton from '../layout/PortalPageSkeleton.vue'
 
 /** Which comments the signed-in account hears about by email; a choice saves at once. */
 const portal = usePortal()
-const messages = useCloudPortalMessages()
+const messages = useMessages('cloud/portal')
 const ui = tv(theme)()
 const headingId = useId()
 
@@ -46,6 +46,9 @@ const chosen = computed({
     if (value && value !== settings.data.value?.commentEmails) void saving.run(value)
   }
 })
+function choose(value: AcceptableValue) {
+  chosen.value = options.value.find((option) => option.value === value)?.value
+}
 </script>
 
 <template>
@@ -65,10 +68,11 @@ const chosen = computed({
     <section v-else-if="settings.data.value" :class="ui.section()">
       <h2 :id="headingId" :class="ui.heading()">{{ messages.commentEmails }}</h2>
       <RadioGroupRoot
-        v-model="chosen"
+        :model-value="chosen"
         :aria-labelledby="headingId"
         :disabled="saving.busy.value || settings.loading.value"
         :class="ui.options()"
+        @update:model-value="choose"
       >
         <RadioGroupItem
           v-for="option in options"

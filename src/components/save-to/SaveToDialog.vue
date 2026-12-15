@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { groupBy } from 'es-toolkit'
-import { RadioGroupItem, RadioGroupRoot } from 'reka-ui'
+import { RadioGroupItem, RadioGroupRoot, type AcceptableValue } from 'reka-ui'
 import { tv } from 'tailwind-variants'
 import { computed } from 'vue'
 
-import { useCloudMessages } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import { formatStorageBytes } from '@/app/storage/format-bytes'
 import AppButton from '@/components/ui/button/AppButton.vue'
@@ -35,8 +35,12 @@ const name = defineModel<string>('name', { default: '' })
 const destination = defineModel<string>('destination', { default: '' })
 const emit = defineEmits<{ save: [] }>()
 
+function chooseDestination(value: AcceptableValue) {
+  if (typeof value === 'string') destination.value = value
+}
+
 const ui = saveTo()
-const t = useCloudMessages()
+const t = useMessages('cloud/editor')
 const saving = computed(() => state.kind === 'saving')
 const progress = computed(() =>
   state.kind === 'saving' && state.totalBytes > 0
@@ -80,7 +84,12 @@ const errors = computed(() => ({
 
       <AppFormField :label="t.saveWhere" :label-for="false">
         <template #default="{ labelId }">
-          <RadioGroupRoot v-model="destination" :aria-labelledby="labelId" :class="ui.choices()">
+          <RadioGroupRoot
+            :model-value="destination"
+            :aria-labelledby="labelId"
+            :class="ui.choices()"
+            @update:model-value="chooseDestination"
+          >
             <template v-for="group in groups" :key="group.id">
               <span v-if="groups.length > 1" :class="ui.server()">{{ group.label }}</span>
               <RadioGroupItem

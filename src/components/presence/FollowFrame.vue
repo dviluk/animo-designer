@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { useEventListener } from '@vueuse/core'
 import { tv } from 'tailwind-variants'
 import { computed } from 'vue'
 
-import { isEditing } from '@open-pencil/vue/editor/keyboard'
-import { useI18n } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import type { FollowedLabel } from '@/app/presence/registry'
 import followFrameTheme from '@/theme/collaboration/follow-frame'
@@ -16,7 +14,7 @@ const followFrame = tv(followFrameTheme)
 const { followed } = defineProps<{ followed: FollowedLabel }>()
 const emit = defineEmits<{ stop: [] }>()
 
-const { collaboration: messages } = useI18n()
+const messages = useMessages('collaboration')
 const ui = followFrame()
 
 // The bar's white label reads on the followed person's color.
@@ -26,11 +24,6 @@ const text = computed(() =>
     ? messages.value.followingAgent({ agent: followed.name, owner: followed.owner })
     : messages.value.followingPerson({ name: followed.name })
 )
-
-// Escape stops following, unless something else took it or you are typing.
-useEventListener(window, 'keydown', (event: KeyboardEvent) => {
-  if (event.key === 'Escape' && !event.defaultPrevented && !isEditing(event)) emit('stop')
-})
 </script>
 
 <template>

@@ -10,7 +10,7 @@ import { repoPath } from '@open-pencil/test-support/paths'
  */
 describe('pages name no referrer', () => {
   test('the portal page asks for no referrer', () => {
-    const html = readFileSync(repoPath('cloud.html'), 'utf8')
+    const html = readFileSync(repoPath('pages/cloud.html'), 'utf8')
     expect(html.match(/<meta name="referrer" content="([^"]*)"/)?.[1]).toBe('no-referrer')
   })
 })

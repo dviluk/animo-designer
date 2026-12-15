@@ -9,11 +9,12 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger
+  DropdownMenuTrigger,
+  type AcceptableValue
 } from 'reka-ui'
 import { computed } from 'vue'
 
-import { useDesignCheckMessages } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import {
   setDesignCheckPreset,
@@ -28,7 +29,7 @@ import MenuScrollArea from '@/components/ui/menu/MenuScrollArea.vue'
 
 import { usePresetLabels } from './usePresetLabels'
 
-const messages = useDesignCheckMessages()
+const messages = useMessages('design-check')
 const presetLabels = usePresetLabels()
 const menuCls = useMenuUI({ content: 'min-w-56' })
 const itemCls = menuItem({ justify: 'start', class: 'relative pl-7' })
@@ -36,7 +37,7 @@ const preferences = computed(() => appPreferences.value.designCheck)
 
 const presetModel = computed({
   get: () => preferences.value.preset,
-  set: (value: string) => {
+  set: (value: AcceptableValue) => {
     const preset = DESIGN_CHECK_PRESETS.find((candidate) => candidate === value)
     if (preset) setDesignCheckPreset(preset)
   }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uniqBy } from 'es-toolkit/array'
 import { computed, ref, watch } from 'vue'
 
 import {
@@ -13,7 +14,7 @@ import {
   type TokenImportOptions
 } from '@open-pencil/core/io/formats/design-tokens'
 import { isLibraryCollection } from '@open-pencil/scene-graph'
-import { useI18n } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import { useEditorStore } from '@/app/editor/active-store'
 import { notificationMessages } from '@/app/i18n/notifications'
@@ -31,7 +32,8 @@ const emit = defineEmits<{ imported: [result: TokenImportResult] }>()
 const open = defineModel<boolean>('open', { default: false })
 
 const store = useEditorStore()
-const { variables, common } = useI18n()
+const variables = useMessages('variables/panel')
+const common = useMessages('common')
 
 const options = ref<TokenImportOptions | null>(null)
 watch(
@@ -78,9 +80,7 @@ const livePlan = computed(() => {
 const plan = useHeldContent(livePlan, open)
 const liveCollections = computed(() => {
   void store.state.sceneVersion
-  return [...store.graph.variableCollections.values()].filter(
-    (collection) => !isLibraryCollection(collection)
-  )
+  return store.graph.getLiveCollections().filter((collection) => !isLibraryCollection(collection))
 })
 const existingCollections = useHeldContent(liveCollections, open)
 const styleCount = computed(
@@ -161,14 +161,25 @@ const REASONS: Record<ImportSkipReason, () => string> = {
 }
 
 function issueText(issue: DesignTokenReadIssue): string {
-  return issue.kind === 'invalid-file'
-    ? variables.value.importInvalidFile({ file: issue.file })
-    : variables.value.importMissingFile({ file: issue.file, from: issue.from })
+  if (issue.kind === 'invalid-file') return variables.value.importInvalidFile({ file: issue.file })
+  if (issue.kind === 'unread-key')
+    return variables.value.importUnreadKey({ file: issue.file, key: issue.key })
+  if (issue.kind === 'duplicate-key')
+    return variables.value.importDuplicateKey({ file: issue.file, key: issue.key })
+  return variables.value.importMissingFile({ file: issue.file, from: issue.from })
+}
+
+/** An issue's key in the list: every field, so a file missing for two others shows for both. */
+function issueKey(issue: DesignTokenReadIssue): string {
+  return JSON.stringify(issue)
 }
 
 const changes = computed(() =>
   plan.value ? plan.value.counts.added + plan.value.counts.updated : 0
 )
+/** The reader's issues, each once: a key repeated in several blocks is reported for each. */
+const issues = computed(() => uniqBy(bundle?.issues ?? [], issueKey))
+
 const empty = computed(
   () => !bundle || (bundle.collections.length === 0 && bundle.composites.length === 0)
 )
@@ -198,8 +209,8 @@ function importTokens() {
       <p v-if="empty" class="text-muted">{{ variables.importNothing }}</p>
 
       <AppAlert
-        v-for="issue in bundle?.issues ?? []"
-        :key="`${issue.kind}:${issue.file}`"
+        v-for="issue in issues"
+        :key="issueKey(issue)"
         tone="warning"
         :heading="issueText(issue)"
       />

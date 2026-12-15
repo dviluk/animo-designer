@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { RadioGroupItem, RadioGroupRoot } from 'reka-ui'
+import { RadioGroupItem, RadioGroupRoot, type AcceptableValue } from 'reka-ui'
 import { tv } from 'tailwind-variants'
 import { computed } from 'vue'
 
-import { useCloudMessages } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import AppButton from '@/components/ui/button/AppButton.vue'
 import AppDialogBody from '@/components/ui/dialog/AppDialogBody.vue'
@@ -31,7 +31,7 @@ const choice = defineModel<ConflictChoice>('choice', { default: 'keep-both' })
 const emit = defineEmits<{ confirm: [choice: ConflictChoice]; later: [] }>()
 
 const ui = cloudConflict()
-const t = useCloudMessages()
+const t = useMessages('cloud/editor')
 const options = computed(() => [
   {
     value: 'keep-both' as const,
@@ -54,6 +54,10 @@ const options = computed(() => [
       : t.value.conflictUseMineDescription
   }
 ])
+function choose(value: AcceptableValue) {
+  const option = options.value.find((candidate) => candidate.value === value)
+  if (option) choice.value = option.value
+}
 const confirmLabel = computed(
   () =>
     ({
@@ -92,7 +96,12 @@ const confirmLabel = computed(
           </figcaption>
         </figure>
       </div>
-      <RadioGroupRoot v-model="choice" :aria-label="t.conflictWhichVersion" :class="ui.options()">
+      <RadioGroupRoot
+        :model-value="choice"
+        :aria-label="t.conflictWhichVersion"
+        :class="ui.options()"
+        @update:model-value="choose"
+      >
         <RadioGroupItem
           v-for="option in options"
           :key="option.value"

@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 import { IS_TAURI, type AIProviderID } from '@open-pencil/core/constants'
-import { useAIMessages } from '@open-pencil/vue/i18n'
+import { useMessages } from '@open-pencil/vue/i18n'
 
 import { aiModelSettings, modelConnection } from '@/app/ai/models'
 import { modelProviderName } from '@/app/ai/models/provider-name'
@@ -11,7 +11,8 @@ import {
   ONBOARDING_API_PROVIDERS,
   ONBOARDING_MORE_API_PROVIDERS,
   ONBOARDING_SERVER_PROVIDER,
-  ONBOARDING_SUBSCRIPTIONS
+  ONBOARDING_SUBSCRIPTIONS,
+  isDesktopOnlyProvider
 } from '@/app/ai/models/settings/onboarding/plan'
 import { OPENPENCIL_AI_PROVIDER } from '@/app/ai/providers/openpencil/provider'
 import { cloudAIAvailable } from '@/app/cloud/integration'
@@ -27,7 +28,7 @@ import AppActionRow from '@/components/ui/list/AppActionRow.vue'
  * subscriptions on the desktop, API accounts, servers, and Cloud's models while it offers them.
  */
 const emit = defineEmits<{ choose: [providerID: AIProviderID] }>()
-const ai = useAIMessages()
+const ai = useMessages('ai')
 const agentsAvailable = canRunHostProcesses()
 
 /** Providers a model in the list already runs on; choosing one again adds another model. */
@@ -71,7 +72,9 @@ const groups = computed(() => {
     {
       key: 'api',
       title: ai.value.aiSetupAccessAPI,
-      choices: [...ONBOARDING_API_PROVIDERS, ...ONBOARDING_MORE_API_PROVIDERS].map((id) => ({ id }))
+      choices: [...ONBOARDING_API_PROVIDERS, ...ONBOARDING_MORE_API_PROVIDERS]
+        .filter((id) => IS_TAURI || !isDesktopOnlyProvider(id))
+        .map((id) => ({ id }))
     },
     {
       key: 'servers',
