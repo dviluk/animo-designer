@@ -126,6 +126,11 @@ export interface MaterializeInstanceOptions {
    * free; by default a layer or another entity of the graph.
    */
   idHolder?: (id: string) => string | undefined
+  /**
+   * Whether the file gives an id to a record of its own, which a copy deriving it is not: a copy
+   * that a detach freed and a save kept as a record. The copy takes the next derived id.
+   */
+  givenToRecord?: (id: string) => boolean
   /** The copies this materialization's reconcile left out of the occurrence trees it builds. */
   leftOutCopies?: LeftOutCopies
 }
@@ -150,6 +155,7 @@ export function materializeInstance(
   const idHolder =
     options.idHolder ??
     ((id: string) => (graph.isEntityIdTaken(id) ? `held in the graph` : undefined))
+  const givenToRecord = options.givenToRecord ?? (() => false)
   if (!graph.getNode(parentId)) throw new Error('Missing materialization parent')
   const prepared = new Map<InstanceOccurrence, ReturnType<typeof nodeChangeToProps>>()
   const validate = (current: InstanceOccurrence): void => {
@@ -214,7 +220,8 @@ export function materializeInstance(
       const id = claimDerivedLayerId(
         ['copy', owner.id, layer],
         `the copy of ${layer} in the instance ${owner.id}`,
-        holder
+        holder,
+        (id) => id !== current.slotContentId && givenToRecord(id)
       )
       return graph.createNodeWithId(id, nodeType, parent, props)
     }

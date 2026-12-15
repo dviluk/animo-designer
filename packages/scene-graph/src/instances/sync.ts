@@ -260,6 +260,16 @@ function owningInstance(graph: SceneGraph, parent: SceneNode): SceneNode | undef
 }
 
 /**
+ * Whether `id` is a layer of its own, outside every instance, as a record's layer is: a copy a
+ * detach freed keeps the id it derived, and a load gives the copy deriving it again the next one.
+ */
+function ownLayerHolds(graph: SceneGraph, id: string): boolean {
+  const holder = graph.getNode(id)
+  const parent = holder?.parentId ? graph.getNode(holder.parentId) : undefined
+  return holder !== undefined && (!parent || owningInstance(graph, parent) === undefined)
+}
+
+/**
  * A copy of `src` under `targetParent`. Inside an instance its id derives from that instance and
  * `src`, as a load derives it, so a sync in any window names the copy the same way.
  */
@@ -285,7 +295,8 @@ export function cloneChildInCoordinates(
           (id) =>
             graph.isEntityIdTaken(id)
               ? `held by ${graph.getNode(id)?.name ?? 'another entity'}`
-              : undefined
+              : undefined,
+          (id) => ownLayerHolds(graph, id)
         ),
         src.type,
         targetParent.id,

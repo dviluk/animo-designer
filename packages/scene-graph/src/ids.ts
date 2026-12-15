@@ -69,13 +69,20 @@ export class LayerIdCollisionError extends Error {
 /**
  * `deriveLayerId(parts)` for the layer `layer` describes, refused loudly when `holder` names who
  * already holds that id, a layer or a record's GUID in the file. The refusal names both and is logged.
+ *
+ * `ownedElsewhere` says an id belongs to a layer of its own, such as a copy that a detach freed
+ * under the id it had and a save kept as a record: the layer described is another one, so it takes
+ * the next id derived from the same parts. That depends on what the file and the graph hold, never
+ * on order, so every window that holds the same layers takes the same one.
  */
 export function claimDerivedLayerId(
   parts: readonly string[],
   layer: string,
-  holder: (id: string) => string | undefined
+  holder: (id: string) => string | undefined,
+  ownedElsewhere: (id: string) => boolean = () => false
 ): string {
-  const id = deriveLayerId(parts)
+  let id = deriveLayerId(parts)
+  for (let next = 1; ownedElsewhere(id); next++) id = deriveLayerId([...parts, String(next)])
   const taken = holder(id)
   if (taken === undefined) return id
   const message = `The id ${id} derived for ${layer} is already ${taken}`

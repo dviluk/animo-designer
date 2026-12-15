@@ -287,16 +287,18 @@ function materializeReaderInto(
       if (occurrence.layoutScale !== undefined) layoutScales.set(node.id, occurrence.layoutScale)
     }
   }
-  /**
-   * What holds an id a layer of this load would derive, for its refusal: a layer, another entity,
-   * or a record of the file, whose GUID a page loaded later still needs free.
-   */
+  /** What holds an id a layer of this load would derive, for its refusal: a layer or another entity. */
   const idHolder = (id: string): string | undefined => {
     const node = graph.getNode(id)
     if (node) return `the layer ${id} ("${node.name}")`
-    if (graph.isEntityIdTaken(id)) return `the id of another entity`
-    return state.recordIds.has(id) ? `a record's GUID in the file` : undefined
+    return graph.isEntityIdTaken(id) ? `the id of another entity` : undefined
   }
+  /**
+   * A record's GUID is that record's, whether its page is read yet or not: a layer of this load that
+   * derives it is another one, such as the copy that a detach freed before a save kept it as that
+   * record, and takes the next id derived from the same parts.
+   */
+  const givenToRecord = (id: string): boolean => state.recordIds.has(id)
   /**
    * A record's layer keeps the record's GUID. A repeated record, whose GUID a layer has already,
    * takes an id derived from that GUID and its parent, never the next free one.
@@ -306,7 +308,8 @@ function materializeReaderInto(
       ? claimDerivedLayerId(
           ['repeat', sourceId, parentId],
           `the repeated record ${sourceId} under ${parentId}`,
-          idHolder
+          idHolder,
+          givenToRecord
         )
       : sourceId
   /** Generated frames whose records name other layers, linked once the pass has made them. */
@@ -362,6 +365,7 @@ function materializeReaderInto(
       existingNodes,
       recordId,
       idHolder,
+      givenToRecord,
       leftOutCopies
     })
     rememberDerivedSizes(built.nodes)
@@ -400,6 +404,7 @@ function materializeReaderInto(
           sourceChildren: mapInstanceSourceChildren(child, components),
           recordId,
           idHolder,
+          givenToRecord,
           leftOutCopies
         })
         rememberDerivedSizes(materialized.nodes)
