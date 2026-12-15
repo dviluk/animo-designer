@@ -1,11 +1,13 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 
+import { materializeReader } from '#fig/document/materialize'
+import { createDocumentReader } from '#fig/document/read'
 import { DEFAULT_SLOT_CONTENT } from '#fig/instance-overrides/types'
 
 import { materializeDocument } from '@open-pencil/fig'
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { deriveLayerId } from '@open-pencil/scene-graph'
+import { deriveLayerId, LayerIdCollisionError } from '@open-pencil/scene-graph'
 import { guid } from '@open-pencil/test-support/fig/guid'
 
 const DOCUMENT = { sessionID: 0, localID: 0 }
@@ -117,6 +119,118 @@ test('a copy whose derived id is a record’s GUID in the file takes the next id
   expect(graph.getNode(derived)?.name).toBe('Later')
 })
 
+const COPY = deriveLayerId(['copy', '1:4', '1:3'])
+const NEXT = deriveLayerId(['copy', '1:4', '1:3', '1'])
+
+/**
+ * Design, with component 1:2 holding text 1:3 and instance 1:4 of it, and Later, holding `freed`:
+ * a record under the copy's derived id, as a save writes a copy a detach freed. `extra` are more.
+ */
+function freedOnLater(freed: boolean, extra: NodeChange[] = []): NodeChange[] {
+  return [
+    { guid: DOCUMENT, type: 'DOCUMENT' },
+    {
+      guid: guid(1),
+      type: 'CANVAS',
+      name: 'Design',
+      parentIndex: { guid: DOCUMENT, position: '!' }
+    },
+    { guid: guid(2), type: 'SYMBOL', parentIndex: { guid: guid(1), position: '!' } },
+    {
+      guid: guid(3),
+      type: 'TEXT',
+      parentIndex: { guid: guid(2), position: '!' },
+      textData: { characters: 'Label' }
+    },
+    {
+      guid: guid(4),
+      type: 'INSTANCE',
+      parentIndex: { guid: guid(1), position: '"' },
+      symbolData: { symbolID: guid(2) }
+    },
+    {
+      guid: guid(9),
+      type: 'CANVAS',
+      name: 'Later',
+      parentIndex: { guid: DOCUMENT, position: '"' }
+    },
+    ...(freed
+      ? [
+          {
+            guid: guidOf(COPY),
+            type: 'RECTANGLE',
+            name: 'Freed',
+            parentIndex: { guid: guid(9), position: '!' }
+          } as NodeChange
+        ]
+      : []),
+    ...extra
+  ]
+}
+
+test('the page read first, either of the two, names the copy and the record its id holds the same', () => {
+  const changes = freedOnLater(true)
+  const orders = [
+    ['1:1', '1:9'],
+    ['1:9', '1:1']
+  ]
+  for (const [first, then] of orders) {
+    const state = materializeDocument(changes, [], { pageIds: new Set([first]) })
+    if (first === '1:1')
+      expect(state.graph.getChildren('1:4').map((copy) => copy.id)).toEqual([NEXT])
+    materializeReader(createDocumentReader(changes, new Set([then])), [], {}, state, {
+      edited: false
+    })
+    expect(state.graph.getChildren('1:4').map((copy) => copy.id)).toEqual([NEXT])
+    expect(state.graph.getNode(COPY)?.name).toBe('Freed')
+  }
+})
+
+test('a copy whose derived id and the next one are both records’ GUIDs takes the one after', () => {
+  const second: NodeChange = {
+    guid: guidOf(NEXT),
+    type: 'RECTANGLE',
+    name: 'Second',
+    parentIndex: { guid: guid(1), position: '#' }
+  }
+  const { graph } = materializeDocument(freedOnLater(true, [second]))
+  expect(graph.getChildren('1:4').map((copy) => copy.id)).toEqual([
+    deriveLayerId(['copy', '1:4', '1:3', '2'])
+  ])
+  expect(graph.getNode(NEXT)?.name).toBe('Second')
+})
+
+test('a copy whose derived id a layer of the window holds, not a record, refuses its page, naming both', () => {
+  const changes = freedOnLater(false)
+  const state = materializeDocument(changes, [], { pageIds: new Set(['1:9']) })
+  state.graph.createNodeWithId(COPY, 'RECTANGLE', '1:9', { name: 'Drawn' })
+  const logged = spyOn(console, 'error').mockImplementation(() => undefined)
+  try {
+    expect(() =>
+      materializeReader(createDocumentReader(changes, new Set(['1:1'])), [], {}, state, {
+        edited: false
+      })
+    ).toThrow(LayerIdCollisionError)
+    const [message] = logged.mock.calls.at(-1) ?? []
+    expect(String(message)).toContain(COPY)
+    expect(String(message)).toContain('Drawn')
+  } finally {
+    logged.mockRestore()
+  }
+})
+
+// Known gap: the graph doesn't know the GUIDs of pages it hasn't read, so a copy a sync makes again
+// takes the id a record there holds, and a load of that page gives the record another.
+test.failing(
+  'a copy a sync makes again takes the next id while the record holding its own sits on a page not read',
+  () => {
+    const { graph } = materializeDocument(freedOnLater(true), [], { pageIds: new Set(['1:1']) })
+    graph.deleteNode(NEXT)
+    graph.syncInstance('1:4')
+    expect(graph.getChildren('1:4').map((copy) => copy.id)).toEqual([NEXT])
+  }
+)
+
 /** The derived id as a record's GUID. */
 function guidOf(id: string): GUID {
   const [sessionID, localID] = id.split(':').map(Number)
@@ -222,5 +336,22 @@ test('a slot frame whose derived id another record holds takes the next one, and
   const { graph } = materializeDocument(slottedCard(guid(99), [other]))
 
   expect(graph.getNode(deriveLayerId(['copy', '1:6', '1:4', '1']))?.parentId).toBe('1:6')
+  expect(graph.getNode(slot)).toMatchObject({ name: 'Other', parentId: '1:2' })
+})
+
+test('a slot frame saved under the next id, beside the record holding the one it derives, is that layer again', () => {
+  const slot = deriveLayerId(['copy', '1:6', '1:4'])
+  const next = deriveLayerId(['copy', '1:6', '1:4', '1'])
+  const other: NodeChange = {
+    guid: guidOf(slot),
+    type: 'RECTANGLE',
+    name: 'Other',
+    parentIndex: { guid: guid(2), position: 'c' }
+  }
+
+  const { graph } = materializeDocument(slottedCard(guidOf(next), [other]))
+
+  expect(graph.getNode(next)?.parentId).toBe('1:6')
+  expect(graph.getChildren(next).map((layer) => layer.name)).toEqual(['Added'])
   expect(graph.getNode(slot)).toMatchObject({ name: 'Other', parentId: '1:2' })
 })

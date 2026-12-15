@@ -88,7 +88,7 @@ export async function bobAndAnn(reader: Reader, file: Uint8Array) {
   await settle()
   await showPage(ann, 'Parts')
   await settle()
-  return { bob, ann }
+  return { bob, ann, relay, documentId }
 }
 
 /** The top layer named `name` on a page, the last one where a page holds several. */

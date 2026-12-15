@@ -15,7 +15,7 @@ import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 
 import type { EditorStore } from '@/app/editor/session'
 
-import { runCleanups } from '#tests/helpers/collab/cloud'
+import { openRoom, runCleanups, until } from '#tests/helpers/collab/cloud'
 import {
   bobAndAnn,
   inComponent,
@@ -233,6 +233,39 @@ describe('a detach inside a component the tab built, then a page with an instanc
         'Fill'
       )
     })
+  }
+})
+
+describe('a third window on the room, after a second one built its own copy of Parts', () => {
+  for (const reader of READERS) {
+    for (const detach of [false, true]) {
+      const steps = detach ? ', detaches the dot' : ''
+      test(`Bob reading on ${reader}: Bob shows Screens, Ann joins, shows Parts${steps}, then Carl joins, shows Parts and saves`, async () => {
+        const file = await storedFile()
+        const { ann, relay, documentId } = await bobAndAnn(reader, file)
+        if (detach) detachDot(ann)
+        await settle()
+        const carl = await tabReading('this thread', file)
+        const carlRoom = openRoom(relay, carl, { documentId, name: 'Carl' })
+        await until(
+          () => carlRoom.session.hasDocument.value && carlRoom.session.peers.value.length > 1
+        )
+        await settle()
+
+        await showPage(carl, 'Parts')
+        await settle()
+        const carls = await save(carl)
+
+        // Carl's reader places Parts' records beside the copies the room holds, as Ann's did.
+        const progresses = carl.graph
+          .getChildren(pageNamed(carl.graph, 'Parts'))
+          .filter((node) => node.name === 'Progress')
+          .map((node) => tree(carl.graph, node))
+        expect(progresses).toContainEqual(progressWith(layer('Dot', 'INSTANCE', '8×8', [spot])))
+        if (detach) expect(progresses).toContainEqual(progressWith(dotFrame('Dot')))
+        expect(layerOn(carls, 'Parts', 'Progress').name).toBe('Progress')
+      })
+    }
   }
 })
 
