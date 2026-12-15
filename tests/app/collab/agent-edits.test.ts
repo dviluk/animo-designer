@@ -94,6 +94,32 @@ describe('an agent editing a shared document', () => {
     })
   })
 
+  test('a collaborator’s change to the document’s data made while the agent waits stays out of its undo step', async () => {
+    await withRoom(async ({ host, guest, settle, ids }) => {
+      const status = { pluginId: 'review', key: 'status', value: 'ready' }
+      const response = Promise.withResolvers<undefined>()
+      const edit = host.recordEditAsync({ label: 'Agent: eval' }, async () => {
+        host.graph.updateNode(ids.card, { x: 10 })
+        await response.promise
+      })
+      await settle()
+      // A review status, as the document node's plugin data holds one.
+      guest.recordEdit({ label: 'Status' }, () =>
+        guest.graph.updateNode(guest.graph.rootId, { pluginData: [status] })
+      )
+      await settle()
+      response.resolve(undefined)
+      await edit
+
+      expect(host.undo.undo()).toBe('Agent: eval')
+      await settle()
+      for (const store of [host, guest]) {
+        expect(cardOf(store, ids.card).x).toBe(0)
+        expect(getNodeOrThrow(store.graph, store.graph.rootId).pluginData).toEqual([status])
+      }
+    })
+  })
+
   test('undoing an agent’s frame keeps the layer a collaborator put into it', async () => {
     await withRoom(async ({ host, guest, settle }) => {
       const pageId = host.state.currentPageId
