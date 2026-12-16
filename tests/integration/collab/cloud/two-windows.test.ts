@@ -316,8 +316,8 @@ describe('two windows on one design: a page load reaches the graph whole or not 
   }
 })
 
-describe('two windows on one design: a component the room deleted stays deleted when a resume goes on', () => {
-  test('Ann deletes the Progress component Bob’s worker built, then Bob’s reader worker stops: Bob shows Parts and Cover, and Progress stays deleted', async () => {
+describe('two windows on one design: a component the room deleted stays for its instances when a resume goes on', () => {
+  test('Ann deletes the Progress component Bob’s worker built, then Bob’s reader worker stops: Bob shows Parts and Cover, and Progress stays on the internal page in both windows', async () => {
     const relay = await startRelay()
     const documentId = crypto.randomUUID()
     const file = await storedFile({ coverBar: false })
@@ -334,9 +334,17 @@ describe('two windows on one design: a component the room deleted stays deleted 
       [...graph.getAllNodes()].filter(
         (node) => node.type === 'COMPONENT' && node.name === 'Progress'
       )
+    const internal = (graph: SceneGraph) =>
+      progressIn(graph).map((node) => graph.getNode(node.parentId ?? '')?.internalOnly === true)
+    // A window takes the room's layers of a page as it shows that page: Ann shows Parts, where
+    // Bob's worker built Progress.
+    await showPage(ann, 'Parts')
     await until(() => progressIn(ann.graph).length > 0)
-    for (const progress of progressIn(ann.graph)) ann.graph.deleteNode(progress.id)
-    await until(() => progressIn(bob.graph).length === 0)
+    // Ann deletes it as the editor does: a main component its instances still use moves to the
+    // internal page, as Figma keeps it (upstream's #2527), and the room moves it in Bob's window too.
+    ann.select(progressIn(ann.graph).map((node) => node.id))
+    ann.deleteSelected()
+    await until(() => internal(bob.graph).length > 0 && internal(bob.graph).every(Boolean))
     await settle()
 
     // The worker's checkpoint still names Progress; every load from here resumes from it.
@@ -354,11 +362,11 @@ describe('two windows on one design: a component the room deleted stays deleted 
     expect({
       shown,
       parts: layersOn(bob.graph, 'Parts'),
-      progress: { bob: progressIn(bob.graph).length, ann: progressIn(ann.graph).length }
+      progress: { bob: internal(bob.graph), ann: internal(ann.graph) }
     }).toEqual({
       shown: { Parts: 'shown', Cover: 'shown' },
       parts: ['Notes'],
-      progress: { bob: 0, ann: 0 }
+      progress: { bob: [true], ann: [true] }
     })
   })
 })

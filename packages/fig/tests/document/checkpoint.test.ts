@@ -9,6 +9,7 @@ import { materializeInstance } from '#fig/instance-overrides/materialize-instanc
 import { createFigDocumentSession, figCheckpointRecords } from '@open-pencil/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
+import { keepUsedMainComponents } from '@open-pencil/scene-graph/instances'
 import { guid } from '@open-pencil/test-support/fig/guid'
 
 test('checkpoint recovery keeps the effective fill of a swapped instance on a lazy page', async () => {
@@ -70,7 +71,7 @@ test('checkpoint recovery keeps the effective fill of a swapped instance on a la
 /**
  * Inner, with a rectangle, and Outer, holding an Inner, on page 1:1; an Outer on 1:4 and a frame on
  * 1:6. A session builds both components for 1:4, then another window in the room deletes Inner
- * after the checkpoint was taken.
+ * after the checkpoint was taken, as the editor deletes a main component its instances still use.
  */
 async function innerDeletedAfterItsCheckpoint() {
   const records: NodeChange[] = [
@@ -101,7 +102,8 @@ async function innerDeletedAfterItsCheckpoint() {
   const checkpoint = initial.checkpoint()
   const entry = new Map(checkpoint.components).get('1:2')
   if (!entry) throw new Error('Missing built component')
-  initial.graph.deleteNode(entry.rootId)
+  const kept = keepUsedMainComponents(initial.graph, [entry.rootId])
+  if (!kept.has(entry.rootId)) initial.graph.deleteNode(entry.rootId)
   const resumed = createFigDocumentSession(bytes, {}, { graph: initial.graph, checkpoint })
   return { resumed, entry }
 }
@@ -109,18 +111,17 @@ async function innerDeletedAfterItsCheckpoint() {
 const componentsNamed = (graph: SceneGraph, name: string) =>
   [...graph.getAllNodes()].filter((node) => node.type === 'COMPONENT' && node.name === name)
 
-test('a resume skips a component deleted since its checkpoint, also inside another, and no load builds it again', async () => {
-  const { resumed, entry } = await innerDeletedAfterItsCheckpoint()
+test('a resume goes on past a component deleted since its checkpoint, also inside another, and keeps it on the internal page for its instances', async () => {
+  const { resumed } = await innerDeletedAfterItsCheckpoint()
   // Page 1:1 holds Inner's record and Outer, whose Inner answers to the deleted component.
   resumed.loadPage('1:1')
   resumed.loadPage('1:6')
-  expect(componentsNamed(resumed.graph, 'Inner')).toEqual([])
+  // As Figma keeps a deleted main component its instances still use (upstream's #2527).
+  const inner = componentsNamed(resumed.graph, 'Inner')
+  expect(inner).toHaveLength(1)
+  expect(resumed.graph.getNode(inner[0]?.parentId ?? '')?.internalOnly).toBe(true)
   expect(componentsNamed(resumed.graph, 'Outer')).toHaveLength(1)
   expect(resumed.loadedPageIds).toEqual(new Set(['1:4', '1:1', '1:6']))
-  // A save still maps Inner's records to its deleted layers, so it writes them deleted.
-  const checkpoint = resumed.checkpoint()
-  expect(new Map(checkpoint.components).get('1:2')).toEqual(entry)
-  expect(figCheckpointRecords(checkpoint).get('1:2')).toBe(entry.rootId)
 })
 
 test('a component deleted before a resume and brought back by an undo gives an instance on a page loaded later the file’s override', async () => {
