@@ -44,7 +44,9 @@ test('layers are created under their records’ GUIDs, and copies in instances u
   expect(graph.getNode('1:4')?.componentId).toBe('1:2')
   const [copy] = graph.getChildren('1:4')
   expect(copy.text).toBe('Label')
-  expect(copy.id).toBe('I1:4;1:3')
+  // The fork's id for a copy, derived from its instance and the component layer it copies; upstream
+  // names it `I1:4;1:3`.
+  expect(copy.id).toBe(deriveLayerId(['copy', '1:4', '1:3']))
 })
 
 test('copies in instances are named alike whichever pages are read', () => {
@@ -103,9 +105,11 @@ test('copies in instances are named alike whichever pages are read', () => {
       return ids
     })
   const whole = copies(materializeDocument(changes).graph)
+  // A copy in a nested instance derives its id from that instance's copy, its nearest instance.
+  const nested = deriveLayerId(['copy', '1:12', '1:7'])
   expect(whole).toEqual([
-    ['I1:11;1:5', 'I1:11;1:3'],
-    ['I1:12;1:7', 'I1:12;1:7;1:5', 'I1:12;1:7;1:3']
+    [deriveLayerId(['copy', '1:11', '1:5']), deriveLayerId(['copy', '1:11', '1:3'])],
+    [nested, deriveLayerId(['copy', nested, '1:5']), deriveLayerId(['copy', nested, '1:3'])]
   ])
   expect(copies(materializeDocument(changes, [], { pageIds: new Set(['1:10']) }).graph)).toEqual(
     whole
