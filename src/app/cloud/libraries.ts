@@ -6,7 +6,7 @@ import { storageFetch } from '@/app/integrations/storage/s3/fetch'
 import { CloudLibraryCatalog } from '@/app/libraries/catalog/cloud'
 import { CommunityLibraryCatalog } from '@/app/libraries/catalog/community'
 import type { WorkspaceLibraries } from '@/app/libraries/places'
-import { OFFICIAL_CLOUD_URL } from '@/constants'
+import { OFFICIAL_CLOUD_CHECK, OFFICIAL_CLOUD_URL } from '@/constants'
 
 import { cloudFetch, discoverCloudServer } from './sessions/connection'
 import { cloudShareTarget } from './sharing/document'
@@ -57,9 +57,13 @@ const communityFetch: CloudFetch = (input, init) =>
 /**
  * The libraries the official Cloud server's community gallery publishes, as the tour comes from
  * it: read without an account, and in the desktop app without the webview's CORS. A server with
- * no gallery publishes none.
+ * no gallery publishes none, and a build with the official check off has none: it never asks the
+ * official server.
  */
-export function communityLibraryCatalog(): LibraryCatalog {
+export function communityLibraryCatalog(
+  officialCheck: boolean = OFFICIAL_CLOUD_CHECK
+): LibraryCatalog | null {
+  if (!officialCheck) return null
   return new CommunityLibraryCatalog({
     async connect() {
       const discovery = await discoverCloudServer(OFFICIAL_CLOUD_URL)
