@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'bun:test'
 
 import { fetchStub } from '@open-pencil/test-support/fetch'
 
-import { AUTOMATION_HTTP_URL } from '@/app/automation/mcp/health'
+import { automationHTTPURL } from '@/app/automation/mcp/health'
 import {
   AGENT_EDITOR_TOKEN_PATH,
   readAgentEditorHandle,
@@ -21,7 +21,7 @@ function stubServers(tokenResponse: () => Response) {
     fetchStub(async (input, init) => {
       const url = String(input)
       if (url === AGENT_EDITOR_TOKEN_PATH) return tokenResponse()
-      if (url === `${AUTOMATION_HTTP_URL}/health`) {
+      if (url === `${automationHTTPURL()}/health`) {
         const authorized = new Headers(init?.headers).get('Authorization') === `Bearer ${TOKEN}`
         // A server of this version says it takes client tokens; the app refuses one that doesn't.
         const health = { status: 'ok', version: APP_VERSION, clientTokens: true }
@@ -45,7 +45,7 @@ describe("the agents' editor", () => {
     })
     expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
       AGENT_EDITOR_TOKEN_PATH,
-      `${AUTOMATION_HTTP_URL}/health`
+      `${automationHTTPURL()}/health`
     ])
   })
 

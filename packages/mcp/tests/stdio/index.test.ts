@@ -327,8 +327,9 @@ describe('MCP stdio transport', () => {
     await requireClient().listTools()
     const closed = () =>
       app.requests.filter((request) => request.command === 'agent_session_closed').length
-    // Ten more clients fill the server, so the bridge's idle session makes room for the tenth.
-    for (let i = 0; i < 10; i++) {
+    // Thirty-two more clients fill the server, so the bridge's idle session makes room for the
+    // last of them.
+    for (let i = 0; i < 32; i++) {
       const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
         method: 'POST',
         headers: {

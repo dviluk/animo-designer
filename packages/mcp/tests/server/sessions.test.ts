@@ -191,7 +191,7 @@ describe('MCP session lifecycle', () => {
     const start = Date.now()
     try {
       const sessions = []
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 32; i++) {
         setSystemTime(new Date(start + i * 1000))
         sessions.push(await initialized(instance))
       }
@@ -215,7 +215,7 @@ describe('MCP session lifecycle', () => {
 
   test("a request that starts no session takes no other session's place", async () => {
     const instance = manager()
-    const sessions = await Promise.all(Array.from({ length: 10 }, () => initialized(instance)))
+    const sessions = await Promise.all(Array.from({ length: 32 }, () => initialized(instance)))
     expect(await instance.resolveTransport(undefined, { kind: 'mcp' }, false)).toEqual({
       error: 'too_many'
     })
@@ -258,7 +258,7 @@ describe('MCP session lifecycle', () => {
       onSessionClosed: (id, evicted, resumes) => closedBy.push([id, evicted, resumes])
     })
     const first = await initialized(instance)
-    for (let i = 0; i < 9; i++) await initialized(instance)
+    for (let i = 0; i < 31; i++) await initialized(instance)
     const replacement = await instance.resolveTransport(undefined, {
       kind: 'mcp',
       resumes: first.id
@@ -289,7 +289,7 @@ describe('MCP session lifecycle', () => {
     })
     const pending: Promise<Response>[] = []
     try {
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 32; i++) {
         const { connection, id } = await initialized(instance)
         const running = deferred<undefined>()
         started.push(() => running.resolve(undefined))

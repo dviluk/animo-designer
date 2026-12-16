@@ -273,7 +273,7 @@ describe('MCP Streamable HTTP transport', () => {
         if (deleted.status === 200) live.push(deleted.status)
       }
       expect(live.length).toBeGreaterThan(0)
-      expect(live.length).toBeLessThanOrEqual(10)
+      expect(live.length).toBeLessThanOrEqual(32)
       const reconnected = await fetch(url, { method: 'POST', headers, body: JSON.stringify(init) })
       expect(reconnected.status).toBe(200)
       await reconnected.text()
