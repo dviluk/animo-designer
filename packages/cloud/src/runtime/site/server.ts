@@ -34,18 +34,18 @@ const EDITOR_PAGE = '/index.html'
 
 /**
  * The headers every page of the site carries, with who may frame it. Pages run only the site's
- * own scripts, Turnstile's on the portal, and the Web Analytics beacon Cloudflare adds to every
- * page, so an injected script tag or one from another host never runs; they carry no inline
- * script (the boot splash loads its own file) but, with `scriptNonce`, ones carrying the nonce
- * made for that response. The editor compiles design JSX and code-tool snippets with `Function`
- * and runs WebAssembly and workers from blobs, which the policy keeps; plugins and AI providers reach other hosts through `fetch`, which it
- * leaves be. Another site learns nothing of this server, not even its origin: upstream sends
- * `strict-origin` so that billing's sign-in form names it, and this server runs no billing service.
- * `frame-ancestors` alone says who may frame a page, as
- * `X-Frame-Options` cannot name origins; a framed page lets other sites load it. Browsers take HSTS
- * only over HTTPS. The opener policy stays the browser's: OpenRouter's sign-in popup is closed by
- * the page that opened it, which a separate browsing context group would keep from it. DNS
- * prefetching stays on for the hosts the editor reaches.
+ * own scripts and Turnstile's on the portal, so an injected script tag or one from another host
+ * never runs: Cloudflare's Web Analytics beacon, which upstream allows, included. They carry no
+ * inline script (the boot splash loads its own file) but, with `scriptNonce`, ones carrying the
+ * nonce made for that response. The editor compiles design JSX and code-tool snippets with
+ * `Function` and runs WebAssembly and workers from blobs, which the policy keeps; plugins and AI
+ * providers reach other hosts through `fetch`, which it leaves be. Another site learns nothing of
+ * this server, not even its origin: upstream sends `strict-origin` so that billing's sign-in form
+ * names it, and this server runs no billing service. `frame-ancestors` alone says who may frame a
+ * page, as `X-Frame-Options` cannot name origins; a framed page lets other sites load it. Browsers
+ * take HSTS only over HTTPS. The opener policy stays the browser's: OpenRouter's sign-in popup is
+ * closed by the page that opened it, which a separate browsing context group would keep from it.
+ * DNS prefetching stays on for the hosts the editor reaches.
  */
 export function pageSecurity(
   frameAncestors: readonly string[],
@@ -60,7 +60,6 @@ export function pageSecurity(
         "'wasm-unsafe-eval'",
         'blob:',
         'https://challenges.cloudflare.com',
-        'https://static.cloudflareinsights.com',
         ...(scriptNonce ? [NONCE] : [])
       ],
       workerSrc: ["'self'", 'blob:'],
