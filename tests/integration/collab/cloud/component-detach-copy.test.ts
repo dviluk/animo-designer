@@ -78,7 +78,17 @@ const HELD: Look = {
 }
 const DETACHED: Look = { name: 'BadgeIn', type: 'FRAME', visible: true, children: [HELD] }
 
-const COPIED: { what: string; layer: (tab: EditorStore) => SceneNode; shows: Look }[] = [
+/**
+ * What each copy shows, and what the window's own paste of it shows when that differs: a main
+ * component it copied pastes as an instance of it, as Figma pastes one (upstream's #2953), holding
+ * the detached layer alike. A paste of the clipboard's HTML still makes the component.
+ */
+const COPIED: {
+  what: string
+  layer: (tab: EditorStore) => SceneNode
+  shows: Look
+  pasted?: Look
+}[] = [
   {
     what: 'the instance the detached layer held',
     layer: (tab) => childNamed(tab.graph, inComponent(tab, 'Rack', 'BadgeIn').id, 'PipIn'),
@@ -92,7 +102,8 @@ const COPIED: { what: string; layer: (tab: EditorStore) => SceneNode; shows: Loo
   {
     what: 'the component',
     layer: (tab) => topLayer(tab.graph, 'Parts', 'Rack'),
-    shows: { name: 'Rack', type: 'COMPONENT', visible: true, children: [DETACHED] }
+    shows: { name: 'Rack', type: 'COMPONENT', visible: true, children: [DETACHED] },
+    pasted: { name: 'Rack', type: 'INSTANCE', visible: true, children: [DETACHED] }
   }
 ]
 
@@ -108,7 +119,7 @@ async function pastedOnScreens(tab: EditorStore, paste: () => Promise<void>): Pr
 
 describe('Copy and Paste after a detach inside a component of an instance that holds an instance', () => {
   for (const reader of READERS) {
-    for (const { what, layer, shows } of COPIED) {
+    for (const { what, layer, shows, pasted = shows } of COPIED) {
       test(`reading on ${reader}: detaches BadgeIn in Rack, copies ${what}, and pastes it on Screens both ways`, async () => {
         const tab = await tabReading(reader, await rackFile())
         await showPage(tab, 'Screens')
@@ -124,7 +135,7 @@ describe('Copy and Paste after a detach inside a component of an instance that h
         const { html, snapshot } = await tab.prepareCopy()
         const windowsCopy = expectDefined(snapshot, "the window's copy")
 
-        expect(await pastedOnScreens(tab, () => tab.pasteSnapshot(windowsCopy))).toEqual(shows)
+        expect(await pastedOnScreens(tab, () => tab.pasteSnapshot(windowsCopy))).toEqual(pasted)
         expect(await pastedOnScreens(tab, () => tab.pasteFromHTML(html))).toEqual(shows)
       })
     }

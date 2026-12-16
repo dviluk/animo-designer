@@ -70,7 +70,8 @@ const topLayerCount = (graph: SceneGraph, page: string) =>
 
 /**
  * Two windows on the stored file in one room: Bob, reading on `reader`, shows Screens; Ann, reading
- * on this thread, joins, and once she holds what Bob shows, shows Parts.
+ * on this thread, joins, shows Screens, and once she holds what Bob shows there, shows Parts. A
+ * window takes the room's layers of a page as it shows that page.
  */
 export async function bobAndAnn(reader: Reader, file: Uint8Array) {
   const relay = await startRelay()
@@ -84,6 +85,7 @@ export async function bobAndAnn(reader: Reader, file: Uint8Array) {
   const ann = await threadTab(file)
   const annRoom = openRoom(relay, ann, { documentId, name: 'Ann' })
   await until(() => annRoom.session.hasDocument.value && annRoom.session.peers.value.length > 0)
+  await showPage(ann, 'Screens')
   await until(() => topLayerCount(ann.graph, 'Screens') >= shown)
   await settle()
   await showPage(ann, 'Parts')

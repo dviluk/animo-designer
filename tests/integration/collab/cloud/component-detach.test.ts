@@ -256,13 +256,15 @@ describe('a third window on the room, after a second one built its own copy of P
         await settle()
         const carls = await save(carl)
 
-        // Carl's reader places Parts' records beside the copies the room holds, as Ann's did.
+        // Carl's load of Parts takes the room's copy of each layer the room holds, Ann's detach
+        // included, and places no second copy from the file beside it (upstream's #2821).
         const progresses = carl.graph
           .getChildren(pageNamed(carl.graph, 'Parts'))
           .filter((node) => node.name === 'Progress')
           .map((node) => tree(carl.graph, node))
-        expect(progresses).toContainEqual(progressWith(layer('Dot', 'INSTANCE', '8×8', [spot])))
-        if (detach) expect(progresses).toContainEqual(progressWith(dotFrame('Dot')))
+        expect(progresses).toEqual([
+          progressWith(detach ? dotFrame('Dot') : layer('Dot', 'INSTANCE', '8×8', [spot]))
+        ])
         expect(layerOn(carls, 'Parts', 'Progress').name).toBe('Progress')
       })
     }
