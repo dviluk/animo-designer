@@ -110,12 +110,14 @@ function applyPropertyClaim(
   target: InstanceOccurrence,
   layer: PropertyLayer
 ): void {
-  // An assignment by this owner or an outer one supersedes the explicit value for the same field.
+  // An assignment by this owner or an outer one supersedes the explicit value for the same field,
+  // but text an owner sets on a layer bound to its own text property stays: designs saved by
+  // earlier editors keep a label's text there and leave the property at its first value.
   const bound = assignedFields.get(target)
   const retained = Object.fromEntries(
     Object.entries(layer.props).filter(([field]) => {
       const rank = bound?.get(field)
-      return rank === undefined || rank > ownerRank
+      return rank === undefined || rank > ownerRank || (rank === ownerRank && field === 'textData')
     })
   )
   yieldToInheritedTextStyle(target, retained, index.textStyle)

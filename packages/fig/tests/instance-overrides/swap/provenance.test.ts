@@ -6,7 +6,9 @@ import { interpretInstance, resolveOccurrencePath } from '#fig/instance-override
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { guid } from '@open-pencil/test-support/fig/guid'
 
-test('a saved swap keeps its root claim and takes its assignment over its own child claim', () => {
+// The fork keeps an owner's own text over its own text assignment (ANIMO.md, the thirteenth change), so
+// the swap's child claim stays, as before upstream's #2805.
+test('a saved swap applies replacement bindings before explicit root and child claims', () => {
   const property = guid(90)
   const changes = [
     { guid: guid(1), type: 'SYMBOL' },
@@ -53,12 +55,17 @@ test('a saved swap keeps its root claim and takes its assignment over its own ch
   const swapped = result.children[0]
   expect(swapped.mainComponentId).toBe('1:3')
   expect(swapped.properties.opacity).toBe(0.4)
-  expect(swapped.children[0].properties.textData?.characters).toBe('Assigned')
+  expect(swapped.children[0].properties.textData?.characters).toBe('Explicit')
   expect(swapped.children[0].bindingClaims).toEqual([
     { definitionId: property, field: 'textData', origin: 'assignment' }
   ])
   expect(result.propertyClaims).toEqual([
-    { declaredBy: '1:8', path: [guid(6)], properties: { opacity: 0.4 } }
+    { declaredBy: '1:8', path: [guid(6)], properties: { opacity: 0.4 } },
+    {
+      declaredBy: '1:8',
+      path: [guid(6), guid(4)],
+      properties: { textData: { characters: 'Explicit' } }
+    }
   ])
   for (const claim of result.propertyClaims) {
     expect(() => resolveOccurrencePath(result, claim.path)).not.toThrow()

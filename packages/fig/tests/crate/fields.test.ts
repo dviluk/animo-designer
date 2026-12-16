@@ -363,7 +363,8 @@ describe('field values from the Rust reader', () => {
     expectSameFields(pages)
   })
 
-  test("take an instance's text assignment over its own explicit text", async () => {
+  // The fork keeps an owner's own text over its own text assignment (ANIMO.md, the thirteenth change).
+  test("keep an instance's own explicit text over its own text assignment", async () => {
     const pages = await fieldsAfter('gold-preview.fig', (records) => {
       const { text, instance, definition } = bindPlacedText(records, 'Default')
       instance.componentPropAssignments = [

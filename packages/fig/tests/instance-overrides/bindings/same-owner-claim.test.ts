@@ -82,36 +82,85 @@ function markVisibility(contributions: Contributions): boolean | undefined {
   return card.children[0].children[0].properties.visible
 }
 
-function labelText(overrides: SymbolOverride[]): string | undefined {
+const textCard = {
+  guid: CARD,
+  type: 'SYMBOL',
+  componentPropDefs: [
+    { id: TEXT, name: 'Text', type: 'TEXT', initialValue: { textValue: 'Default' } }
+  ]
+}
+const boundLabel = {
+  guid: LABEL,
+  type: 'TEXT',
+  parentIndex: { guid: CARD, position: '!' },
+  textData: { characters: 'Default' },
+  componentPropRefs: [{ defID: TEXT, componentPropNodeField: 'TEXT_DATA' }]
+}
+
+function labelText(overrides: SymbolOverride[], assigned = 'Assigned'): string | undefined {
   const changes = [
-    {
-      guid: CARD,
-      type: 'SYMBOL',
-      componentPropDefs: [
-        { id: TEXT, name: 'Text', type: 'TEXT', initialValue: { textValue: 'Default' } }
-      ]
-    },
-    {
-      guid: LABEL,
-      type: 'TEXT',
-      parentIndex: { guid: CARD, position: '!' },
-      textData: { characters: 'Default' },
-      componentPropRefs: [{ defID: TEXT, componentPropNodeField: 'TEXT_DATA' }]
-    },
+    textCard,
+    boundLabel,
     {
       guid: PLACED_ROW,
       type: 'INSTANCE',
       symbolData: { symbolID: CARD, symbolOverrides: overrides },
-      componentPropAssignments: [{ defID: TEXT, value: { textValue: 'Assigned' } }]
+      componentPropAssignments: [{ defID: TEXT, value: { textValue: assigned } }]
     }
   ] as NodeChange[]
   return interpretInstance(changes, '1:30').children[0].properties.textData?.characters
 }
 
-test('takes an instance text assignment over its own text claim', () => {
+/** The label of a card placed in a row, read through an instance of the row. */
+function nestedLabelText(rowOverrides: SymbolOverride[]): string | undefined {
+  const changes = [
+    textCard,
+    boundLabel,
+    { guid: ROW, type: 'SYMBOL' },
+    {
+      guid: NESTED_CARD,
+      type: 'INSTANCE',
+      parentIndex: { guid: ROW, position: '!' },
+      symbolData: {
+        symbolID: CARD,
+        symbolOverrides: [{ guidPath: { guids: [LABEL] }, textData: { characters: 'Claimed' } }]
+      }
+    },
+    {
+      guid: PLACED_ROW,
+      type: 'INSTANCE',
+      symbolData: { symbolID: ROW, symbolOverrides: rowOverrides }
+    }
+  ] as NodeChange[]
+  return interpretInstance(changes, '1:30').children[0].children[0].properties.textData?.characters
+}
+
+// The fork keeps an owner's own text over its own text assignment (ANIMO.md, the thirteenth change):
+// upstream takes the assignment, which turned labels the owner's designs set into the default.
+test("keeps an instance's own text claim over its own text assignment", () => {
   expect(labelText([{ guidPath: { guids: [LABEL] }, textData: { characters: 'Claimed' } }])).toBe(
-    'Assigned'
+    'Claimed'
   )
+})
+
+test.each([
+  ['a button whose label property keeps its first value', 'Report a problem', 'Edit'],
+  ["a status bar whose time property keeps the component's time", '9:12', '12:50']
+])("keeps the text of %s, as the owner's designs hold it", (_, assigned, text) => {
+  expect(
+    labelText([{ guidPath: { guids: [LABEL] }, textData: { characters: text } }], assigned)
+  ).toBe(text)
+})
+
+test("takes an outer owner's text assignment over a nested record's own text", () => {
+  expect(
+    nestedLabelText([
+      {
+        guidPath: { guids: [NESTED_CARD] },
+        componentPropAssignments: [{ defID: TEXT, value: { textValue: 'Assigned' } }]
+      }
+    ])
+  ).toBe('Assigned')
 })
 
 test.each([

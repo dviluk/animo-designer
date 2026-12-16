@@ -1,10 +1,10 @@
 # animo-designer: what this fork changes, and how its server image is built
 
 `dviluk/animo-designer` mirrors `open-pencil/open-pencil` for one self-hosted Cloud server on one of our own machines.
-It carries twelve small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
-and eight with none: the fifth, sixth, eighth, tenth and eleventh are fixes, the seventh raises a limit, the ninth keeps
-the pages from naming this server to other sites, and the twelfth sends nothing to upstream's analytics or error
-reports, whatever a build or the server's settings say.
+It carries thirteen small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
+and nine with none: the fifth, sixth, eighth, tenth, eleventh and thirteenth are fixes, the seventh raises a limit, the
+ninth keeps the pages from naming this server to other sites, and the twelfth sends nothing to upstream's analytics or
+error reports, whatever a build or the server's settings say.
 Everything else of ours lives outside this repository: the server's compose and settings files, its data folders and its
 secrets.
 
@@ -380,6 +380,23 @@ secrets.
   `packages/cloud/src/runtime/posthog/errors.ts` and its test, `packages/cloud/src/runtime/site/server.ts` and
   `packages/cloud/tests/runtime/site/server.test.ts`.
 
+## The thirteenth change: an instance's own text stays over its own text property
+
+- **What upstream does:** since upstream's `#2805` an instance's assignment of a property supersedes the instance's
+  own explicit value for the field the property binds, for visibility and for text alike.
+- **Why we change it:** designs saved by this server's earlier editors set a label's text in an instance as the
+  instance's own text, and leave the text property it binds at its first value. Read by upstream's rule, those labels
+  turn into the property's value: in the owner's designs, buttons labelled "Edit" or "Throw away" read "Report a
+  problem", and status bars set to "12:50" read "9:12". The next save would write that over the owner's text.
+- **What it does:** for text, an instance's own explicit value stays over its own assignment, as before `#2805`; an
+  outer owner's assignment still supersedes it. Visibility follows upstream's rule.
+- **The setting:** none; this is a fix. Drop it once every design the server holds reads the same without it: read
+  each with and without it, layer for layer, before dropping it.
+- **The files:** `packages/fig/src/instance-overrides/occurrence/claims.ts` (`applyPropertyClaim`),
+  `packages/fig/crate/src/properties/replay.rs` (the same rule in the Rust reader), and the tests:
+  `packages/fig/tests/instance-overrides/bindings/same-owner-claim.test.ts` (the owner's two cases),
+  `packages/fig/tests/instance-overrides/swap/provenance.test.ts` and `packages/fig/tests/crate/fields.test.ts`.
+
 ## What still reaches outside
 
 With the first three settings set, the served editor still makes these requests:
@@ -451,9 +468,10 @@ the campaigns off.
   owner asks for the latest changes, naming the commit.
 - **The last merge:** upstream `master` at `f9a9b8b70` (`nightly-14`, 15 commits past `v0.19.0-beta.1`), on
   2026-12-15, at the owner's request for the latest changes. The room format moves to 10, and the server applies its
-  new database migrations itself at start. The one before: `v0.17.0` (`8524f1aa1`), on 2026-11-26, which moved the
-  server image's runtime to `node:26-trixie-slim` and left the billing service off for a server whose settings have
-  no `[billing]` section.
+  new database migrations itself at start. Never build an image from `80039277c`, the commit that closed this merge:
+  it reads the owner's text overrides wrongly, which the thirteenth change, on top of it, fixes. The one before:
+  `v0.17.0` (`8524f1aa1`), on 2026-11-26, which moved the server image's runtime to `node:26-trixie-slim` and left
+  the billing service off for a server whose settings have no `[billing]` section.
 - Keep each change small and behind its setting, or, for a fix, say in its section when to drop it, so a merge stays
   easy.
 - If upstream gains a setting of its own for the same thing, drop that change and use theirs.

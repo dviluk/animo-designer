@@ -131,13 +131,15 @@ impl Replay {
                 .flatten();
             maps::keep_own_modes(&mut patch, replaced.as_deref(), &self.props, claim);
         }
-        // An assignment by the same owner or an outer one supersedes the explicit value.
+        // An assignment by the same owner or an outer one supersedes the explicit value, but text
+        // an owner sets on a layer bound to its own text property stays: designs saved by earlier
+        // editors keep a label's text there and leave the property at its first value.
         if let Some(bound) = self.bound.filter(|_| claim) {
             let superseded = |rank: Option<u32>| rank.is_some_and(|rank| rank <= layer.rank);
             if superseded(bound.visible.map(|(_, rank)| rank)) {
                 patch.set_visible(None);
             }
-            if superseded(bound.text.map(|(_, rank)| rank)) {
+            if bound.text.is_some_and(|(_, rank)| rank < layer.rank) {
                 patch.set_text_data(None);
             }
         }
