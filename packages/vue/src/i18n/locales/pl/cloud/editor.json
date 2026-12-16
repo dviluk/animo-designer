@@ -391,6 +391,7 @@
   "versionsFailed": "Nie udało się wczytać historii wersji.",
   "versionFailed": "Nie udało się otworzyć tej wersji.",
   "versionChangeFailed": "Nie udało się zmienić historii wersji.",
+  "versionUnchanged": "Od wersji „{name}” nic się nie zmieniło. Zmień coś, a potem zapisz wersję.",
   "versionCopyName": "{name} (kopia)",
   "reportFile": "Zgłoś ten plik",
   "reportDescription": "Napisz administratorom {host}, co jest nie tak. Tylko oni zobaczą twoje zgłoszenie.",

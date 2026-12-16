@@ -387,6 +387,7 @@
   "versionsFailed": "Der Versionsverlauf konnte nicht geladen werden.",
   "versionFailed": "Diese Version konnte nicht geöffnet werden.",
   "versionChangeFailed": "Der Versionsverlauf konnte nicht geändert werden.",
+  "versionUnchanged": "Seit der Version „{name}“ hat sich nichts geändert. Ändere etwas und sichere dann eine Version.",
   "versionCopyName": "{name} (Kopie)",
   "reportFile": "Diese Datei melden",
   "reportDescription": "Sag den Administratoren von {host}, was damit nicht stimmt. Nur sie sehen deine Meldung.",

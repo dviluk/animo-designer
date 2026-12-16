@@ -387,6 +387,7 @@
   "versionsFailed": "Impossible de charger l’historique des versions.",
   "versionFailed": "Impossible d’ouvrir cette version.",
   "versionChangeFailed": "Impossible de modifier l’historique des versions.",
+  "versionUnchanged": "Rien n’a changé depuis la version « {name} ». Modifiez quelque chose, puis enregistrez une version.",
   "versionCopyName": "{name} (copie)",
   "reportFile": "Signaler ce fichier",
   "reportDescription": "Dites aux administrateurs de {host} ce qui ne va pas. Eux seuls verront votre signalement.",

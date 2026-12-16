@@ -1,3 +1,4 @@
+import { CloudAPIError } from '@open-pencil/cloud/client'
 import type {
   DocumentVersion,
   DocumentVersions,
@@ -45,6 +46,19 @@ export async function saveVersion(
     throw new Error('The document could not be saved before naming the version')
   }
   return target.client.saveDocumentVersion(target.documentId, input)
+}
+
+/**
+ * The name of the version that already names the document as it is, when the server refused to
+ * name it again for that; null for any other failure.
+ */
+export async function unchangedVersionName(
+  store: EditorStore,
+  error: unknown
+): Promise<string | null> {
+  if (!(error instanceof CloudAPIError) || error.code !== 'version_unchanged') return null
+  const { versions } = await listVersions(store)
+  return versions.find((version) => version.current)?.name ?? null
 }
 
 /** Renames a version, or with a null name deletes its info and leaves an autosave. */

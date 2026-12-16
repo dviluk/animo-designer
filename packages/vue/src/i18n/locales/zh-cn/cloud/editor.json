@@ -383,6 +383,7 @@
   "versionsFailed": "无法加载版本历史。",
   "versionFailed": "无法打开此版本。",
   "versionChangeFailed": "无法更改版本历史。",
+  "versionUnchanged": "自版本“{name}”以来没有任何更改。请先做些更改，再保存版本。",
   "versionCopyName": "{name}（副本）",
   "reportFile": "举报此文件",
   "reportDescription": "告诉 {host} 的管理员它有什么问题。只有管理员能看到你的举报。",

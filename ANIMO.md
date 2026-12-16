@@ -1,10 +1,10 @@
 # animo-designer: what this fork changes, and how its server image is built
 
 `dviluk/animo-designer` mirrors `open-pencil/open-pencil` for one self-hosted Cloud server on one of our own machines.
-It carries thirteen small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
-and nine with none: the fifth, sixth, eighth, tenth, eleventh and thirteenth are fixes, the seventh raises a limit, the
-ninth keeps the pages from naming this server to other sites, and the twelfth sends nothing to upstream's analytics or
-error reports, whatever a build or the server's settings say.
+It carries fourteen small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
+and ten with none: the fifth, sixth, eighth, tenth, eleventh, thirteenth and fourteenth are fixes, the seventh raises a
+limit, the ninth keeps the pages from naming this server to other sites, and the twelfth sends nothing to upstream's
+analytics or error reports, whatever a build or the server's settings say.
 Everything else of ours lives outside this repository: the server's compose and settings files, its data folders and its
 secrets.
 
@@ -396,6 +396,24 @@ secrets.
   `packages/fig/crate/src/properties/replay.rs` (the same rule in the Rust reader), and the tests:
   `packages/fig/tests/instance-overrides/bindings/same-owner-claim.test.ts` (the owner's two cases),
   `packages/fig/tests/instance-overrides/swap/provenance.test.ts` and `packages/fig/tests/crate/fields.test.ts`.
+
+## The fourteenth change: saving a version never renames one someone named
+
+- **What upstream does:** a document's revision holds at most one version. Saving a version names the current
+  revision, and when that revision already has a named version, the save replaces its name and description
+  (`onConflict(revisionId)` in `packages/cloud/src/server/documents/versions/service.ts`, `save`).
+- **Why we change it:** "Add to version history" on a design nobody changed since its last named version wipes that
+  version's name and description, an approval among them, and nothing says so.
+- **What it does:** the save refuses with `version_unchanged` (409) and writes nothing when the current revision's
+  version is named. The editor's dialog says "Nothing has changed since the version “<name>”. Change something, then
+  save a version.", in each of its languages. A revision kept only as a checkpoint (a document's first save, or the
+  state a restore made) is still named, as before.
+- **The setting:** none; this is a fix. Drop it if upstream stops renaming a named version on save.
+- **The files:** `packages/cloud/src/server/documents/versions/service.ts` (`save`, `VersionUnchangedError`) and
+  `procedures.ts` beside it, `packages/cloud/src/contract/api/errors.ts` (`VERSION_ERRORS`) and `versions.ts`,
+  `src/app/cloud/versions/actions.ts` (`unchangedVersionName`), `src/components/cloud/versions/CloudVersionDialog.vue`,
+  the message `versionUnchanged` in `packages/vue/src/i18n/messages/cloud/editor.ts` and each locale's
+  `cloud/editor.json`, and the test in `packages/cloud/tests/integration/server/documents/versions.test.ts`.
 
 ## What still reaches outside
 

@@ -37,6 +37,7 @@ export {
   CLOUD_API_ERROR_STATUS,
   DOCUMENT_ERRORS,
   LIBRARY_ERRORS,
+  VERSION_ERRORS,
   cloudAPIErrorBodySchema,
   type CloudAPIErrorCode
 } from './errors'

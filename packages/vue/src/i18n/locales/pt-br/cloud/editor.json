@@ -387,6 +387,7 @@
   "versionsFailed": "Não foi possível carregar o histórico de versões.",
   "versionFailed": "Não foi possível abrir esta versão.",
   "versionChangeFailed": "Não foi possível alterar o histórico de versões.",
+  "versionUnchanged": "Nada mudou desde a versão “{name}”. Altere algo e depois salve uma versão.",
   "versionCopyName": "{name} (cópia)",
   "reportFile": "Denunciar este arquivo",
   "reportDescription": "Conte aos administradores de {host} o que há de errado. Só eles verão sua denúncia.",

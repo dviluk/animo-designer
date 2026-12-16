@@ -383,6 +383,7 @@
   "versionsFailed": "バージョン履歴を読み込めませんでした。",
   "versionFailed": "このバージョンを開けませんでした。",
   "versionChangeFailed": "バージョン履歴を変更できませんでした。",
+  "versionUnchanged": "バージョン「{name}」から何も変更されていません。何かを変更してから、バージョンを保存してください。",
   "versionCopyName": "{name}（コピー）",
   "reportFile": "このファイルを報告",
   "reportDescription": "{host} の管理者に問題を伝えます。報告を見られるのは管理者だけです。",

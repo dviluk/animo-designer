@@ -7,7 +7,7 @@ import {
 } from '@open-pencil/cloud/contract'
 import { useMessages } from '@open-pencil/vue/i18n'
 
-import { editVersion, saveVersion } from '@/app/cloud/versions/actions'
+import { editVersion, saveVersion, unchangedVersionName } from '@/app/cloud/versions/actions'
 import {
   versionDialog,
   versionDraft,
@@ -31,6 +31,8 @@ const common = useMessages('common')
 const busy = ref(false)
 /** The opening whose save failed; a new opening is another object, so it starts without the alert. */
 const failedFor = shallowRef<VersionDialog | null>(null)
+/** Why the server refused the save, when it said so; the alert's general words otherwise. */
+const refusal = ref<string | null>(null)
 
 const open = computed({
   get: () => versionDialog.value !== null,
@@ -47,6 +49,7 @@ async function submit() {
   if (!dialog) return
   busy.value = true
   failedFor.value = null
+  refusal.value = null
   const input = { name: trimmed.value, description: versionDraft.value.description.trim() }
   try {
     if (dialog.version) await editVersion(dialog.store, dialog.version, input)
@@ -55,6 +58,8 @@ async function submit() {
     versionDialog.value = null
   } catch (error) {
     console.warn('[Cloud] Saving to the version history failed:', error)
+    const name = await unchangedVersionName(dialog.store, error).catch(() => null)
+    refusal.value = name === null ? null : t.value.versionUnchanged({ name })
     failedFor.value = dialog
   } finally {
     busy.value = false
@@ -66,7 +71,7 @@ async function submit() {
   <AppFormDialog
     v-model:open="open"
     :heading="editing ? t.editVersionInfo : t.addToVersionHistory"
-    :error="failedFor !== null && failedFor === shown ? t.versionChangeFailed : null"
+    :error="failedFor !== null && failedFor === shown ? (refusal ?? t.versionChangeFailed) : null"
     @submit="submit"
   >
     <AppFormField :label="t.versionTitle" label-hidden>

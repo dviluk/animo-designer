@@ -11,7 +11,7 @@ import {
   saveDocumentVersionSchema,
   updateDocumentVersionSchema
 } from '../versions'
-import { DOCUMENT_ERRORS } from './errors'
+import { DOCUMENT_ERRORS, VERSION_ERRORS } from './errors'
 import { documentParamsSchema, documentVersionParamsSchema } from './params'
 import { at } from './route'
 
@@ -29,7 +29,8 @@ export const versionsContract = {
     .meta(at('GET', '/documents/{documentId}/versions'))
     .input(v.object({ params: documentParamsSchema, query: versionPageQuerySchema }))
     .output(documentVersionsSchema),
-  save: route
+  save: oc
+    .errors({ ...DOCUMENT_ERRORS, ...VERSION_ERRORS })
     .meta(at('POST', '/documents/{documentId}/versions', { successStatus: 201 }))
     .input(v.object({ params: documentParamsSchema, body: saveDocumentVersionSchema }))
     .output(documentVersionResponseSchema),

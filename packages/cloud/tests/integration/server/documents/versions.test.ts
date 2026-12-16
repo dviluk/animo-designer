@@ -201,6 +201,47 @@ describe('Cloud version history', () => {
     }
   })
 
+  // The fork refuses to rename a named version this way (ANIMO.md, the fourteenth change).
+  test('refuses to name an unchanged state again, and keeps the version that names it', async () => {
+    const context = await testApp()
+    try {
+      // The first save is kept as a checkpoint, which naming the state names.
+      const first = await context.save()
+      const named = await context.api.versions.save({
+        params: { documentId: context.documentId },
+        body: { name: 'Hand-off', description: 'Ready for review' }
+      })
+      expect(named.version).toMatchObject({ revisionId: first, kind: 'named', name: 'Hand-off' })
+
+      expect(
+        await outcome(
+          context.api.versions.save({
+            params: { documentId: context.documentId },
+            body: { name: 'Second look', description: 'Nothing changed' }
+          })
+        )
+      ).toEqual({ status: 409, code: 'version_unchanged' })
+      const { versions } = await context.history()
+      expect(versions).toHaveLength(1)
+      expect(versions[0]).toMatchObject({
+        id: named.version.id,
+        kind: 'named',
+        name: 'Hand-off',
+        description: 'Ready for review'
+      })
+
+      // Once the design changes, the new state takes the name.
+      const changed = await context.save()
+      const renamed = await context.api.versions.save({
+        params: { documentId: context.documentId },
+        body: { name: 'Second look' }
+      })
+      expect(renamed.version).toMatchObject({ revisionId: changed, name: 'Second look' })
+    } finally {
+      await context.runtime.close()
+    }
+  })
+
   test('restores a version without losing the state it replaces', async () => {
     const context = await testApp()
     try {

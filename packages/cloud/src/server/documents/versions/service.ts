@@ -62,6 +62,14 @@ function versionOf(row: VersionRow, currentRevisionId: string | null): DocumentV
 }
 
 /**
+ * The document holds the state a named version already names, so naming it again would replace
+ * that version's name and description.
+ */
+export class VersionUnchangedError extends Error {
+  override readonly name = 'VersionUnchangedError'
+}
+
+/**
  * A document's version history: its checkpoints and named versions, newest first, and what can be
  * done with one. Anyone who can open the document sees its history; editors name and restore.
  */
@@ -257,7 +265,7 @@ export function createDocumentVersionService(
       const revisionId = document.currentRevisionId
       if (!revisionId) throw new DocumentNotFoundError()
       const description = input.description || null
-      await database
+      const written = await database
         .insertInto('documentVersion')
         .values({
           id: crypto.randomUUID(),
@@ -269,12 +277,15 @@ export function createDocumentVersionService(
           createdBy: userId,
           restoredFromVersionId: null
         })
+        // A checkpoint of the current state takes the name; a version someone named keeps its own.
         .onConflict((conflict) =>
           conflict
             .column('revisionId')
             .doUpdateSet({ kind: 'named', name: input.name, description })
+            .where('documentVersion.kind', '=', 'checkpoint')
         )
-        .execute()
+        .executeTakeFirst()
+      if (!written.numInsertedOrUpdatedRows) throw new VersionUnchangedError()
       announceVersions(options.onVersionsChanged, documentId)
       const row = await versions()
         .where('documentVersion.revisionId', '=', revisionId)

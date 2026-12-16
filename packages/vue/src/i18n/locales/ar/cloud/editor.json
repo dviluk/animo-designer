@@ -403,6 +403,7 @@
   "versionsFailed": "تعذّر تحميل سجل النسخ.",
   "versionFailed": "تعذّر فتح هذه النسخة.",
   "versionChangeFailed": "تعذّر تغيير سجل النسخ.",
+  "versionUnchanged": "لم يتغيّر شيء منذ النسخة «{name}». غيّر شيئًا، ثم احفظ نسخة.",
   "reportFile": "الإبلاغ عن هذا الملف",
   "reportDescription": "أخبر مسؤولي {host} بما هو خاطئ فيه. هم وحدهم يرون بلاغك.",
   "reportReason": "ما الخطأ",

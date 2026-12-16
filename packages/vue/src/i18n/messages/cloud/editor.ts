@@ -459,6 +459,9 @@ export const cloudMessageDefaults = {
   versionsFailed: 'Couldn’t load the version history.',
   versionFailed: 'Couldn’t open this version.',
   versionChangeFailed: 'Couldn’t change the version history.',
+  versionUnchanged: params(
+    'Nothing has changed since the version “{name}”. Change something, then save a version.'
+  ),
   reportFile: 'Report this file',
   reportDescription: params(
     'Tell the administrators of {host} what’s wrong with it. Only they see your report.'

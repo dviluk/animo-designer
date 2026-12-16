@@ -387,6 +387,7 @@
   "versionsFailed": "Impossibile caricare la cronologia versioni.",
   "versionFailed": "Impossibile aprire questa versione.",
   "versionChangeFailed": "Impossibile modificare la cronologia versioni.",
+  "versionUnchanged": "Non è cambiato nulla dalla versione «{name}». Modifica qualcosa, poi salva una versione.",
   "versionCopyName": "{name} (copia)",
   "reportFile": "Segnala questo file",
   "reportDescription": "Spiega agli amministratori di {host} cosa non va. Solo loro vedranno la tua segnalazione.",
