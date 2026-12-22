@@ -127,6 +127,54 @@ for (const [when, edit] of Object.entries(MEANWHILE))
     expect(seen).toEqual(Array.from({ length: 6 }, () => ({ x: 300, width: 240 })))
   })
 
+test('every save keeps an edit made while someone else’s edit of the layer is undone', async () => {
+  const { bob, ann, line, everyone } = await bobAndAnn()
+  const moveAndBack = async (store: EditorStore, id: string) => {
+    store.updateNodeWithUndo(id, { x: 300 })
+    await settle()
+    store.undoAction()
+  }
+  line.goDown()
+  // Each undoes where the other edits: the room keeps the marks of one of them on both layers.
+  widen(bob)
+  ann.graph.updateNode(badge(ann.graph).id, { width: 240 })
+  await moveAndBack(ann, card(ann.graph).id)
+  await moveAndBack(bob, badge(bob.graph).id)
+  await settle()
+  line.comeBack()
+  const seen = []
+  for (const store of await everyone())
+    for (const graph of [store.graph, await save(store)])
+      seen.push([card(graph).width, badge(graph).width])
+  expect(seen).toEqual(Array.from({ length: 6 }, () => [240, 240]))
+})
+
+test('an edit someone undid leaves no mark in any window', async () => {
+  const { bob, ann, everyone } = await bobAndAnn()
+  bob.updateNodeWithUndo(card(bob.graph).id, { width: 240 })
+  await settle()
+  expect(card(ann.graph).source.editedFields).toEqual(['width'])
+  bob.undoAction()
+  await settle()
+  ann.graph.updateNode(card(ann.graph).id, { opacity: 0.5 })
+  const marks = (await everyone()).map((store) => card(store.graph).source.editedFields)
+  expect(marks).toEqual(Array.from({ length: 3 }, () => ['opacity']))
+})
+
+test('a peer’s layout of a layer it edited is marked nowhere, and every save has one size', async () => {
+  const { bob, everyone } = await bobAndAnn()
+  const { graph } = bob
+  graph.updateNode(badge(graph).id, { opacity: 0.5 })
+  await settle()
+  graph.applyDerivedLayoutDuring(() =>
+    graph.withLayoutMutations(() => graph.updateNode(badge(graph).id, { height: 48 }))
+  )
+  const seen = []
+  for (const store of await everyone())
+    seen.push([badge(store.graph).source.editedFields, badge(await save(store)).height])
+  expect(seen).toEqual(Array.from({ length: 3 }, () => [['opacity'], 40]))
+})
+
 test('a layer nobody edited stays unmarked where a peer’s layout of it arrives', async () => {
   const { bob, everyone } = await bobAndAnn()
   const { graph } = bob

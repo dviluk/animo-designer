@@ -460,26 +460,30 @@ secrets.
     screen and sends nothing.
   - **Two windows that fill one empty room at the same moment,** as when both move to a restored version, or that both
     first show a page the room lacks, each send every layer of it, and the room keeps one window's copy of each. The
-    other window puts back what was edited in it on those layers: the fields it changed, and where it put them. What
-    was edited before the fill counts too, as it is sent after the file's copy.
+    other window puts back what was edited in it on those layers: the fields it changed, and where it put them, but for
+    those edited in the copy that stayed. What was edited before the fill is put back too, as it is sent after the
+    file's copy.
   - Filling a room with the stored version counts as no edit. It was counted and then marked saved, in two messages, so
-    a second window took it for unsaved work and saved a version nobody had made. What was edited before the fill still
+    a second window took it for unsaved work and saved a version nobody had made. A layer edited before the fill still
     counts, also in a window that leaves the saving to another and so calls itself saved.
   - An undo puts back only its own marks of edited fields (`source.editedFields`), and only while the field holds what
     its edit left there; a step records that too for a field its edit marked without changing (`LayerUpdate.unchanged`).
     A save writes an unmarked field as the file had it, so undoing a rename made the save drop a width someone else had
     set since.
   - **Two people who edit different fields of one layer at the same moment** both keep them in every save. A layer's
-    marks travel as one value, so the room kept one person's, and a save dropped what the other had set. A window now
-    keeps its own marks beside the room's, and marks each field that arrives with another value. A layer the room holds
-    unmarked gets no mark, and the room is sent nothing new.
+    marks travel as one value, so the room kept one person's, and a save dropped what the other had set. The window
+    whose marks go puts its own back beside those that took their place. Otherwise a window takes the room's marks as
+    they are and marks nothing that arrives: a mark left from an undone edit, or put on what a peer's layout worked out,
+    would give copies of a component the wrong size.
   - The read-only guard lets `isPagePending` through, as the read it is.
 - **The limits, only for what is edited before the room has answered:** once the wait's time is over, after a ticket
   that failed, and while there is no room to ask for:
   - A component edited then overwrites what someone overrode in its instances meanwhile.
   - Undoing a deletion made then brings back the file's copy of the layer, without what others changed on it.
   - A page moved then goes back to where the room has it, and a page added first ends up last.
-  - A variable edited then can be lost to the room's value.
+  - A variable edited then can be lost to the room's value. When this window fills the room, a variable or the design's
+    name edited then reaches it, but in a window that leaves the saving to another it doesn't count as unsaved: no
+    version is saved for it until the next edit.
   - A layout that ran after an edit counts as part of it.
   - A layer moved into a frame someone deleted goes back to where the room has it, and jumps.
   - An edit on a page this device's saved copy of the room lacks can still collide with what someone else changed there.
@@ -505,10 +509,16 @@ secrets.
     it shows after joining. A window can't tell that it is older when it joins: its ticket names no version, and the
     window doesn't keep which one it read. Reading the newer version before joining would close it (the tenth change's
     first limit).
-  - When two windows fill one empty room, or first show one page, at the same moment, a layer deleted in the window whose
-    copy goes comes back, and a variable, the design's name or its settings changed there can be lost to the other's.
-    Letting one window alone fill the room would take more: the relay names the windows there and not which may edit, and
-    the first can close before it has sent anything.
+  - When two windows fill one empty room, or first show one page, at the same moment, some of what was edited in the
+    window whose copy goes is lost. Letting one window alone fill the room would take more: the relay names the windows
+    there and not which may edit, and the first can close before it has sent anything. What is lost:
+    - A layer deleted there comes back.
+    - A variable, the design's name or its settings changed there can be lost to the other's.
+    - An edit still under way as the window fills the room, such as an agent's, goes inside the file's copy, and is
+      lost with it.
+    - Only the window that made an edit puts it back, so the edit of someone who closed the design before the other copy
+      arrived is lost. The marks of an edit made at the same moment as another's go the same way.
+    - When both typed into one spec block while one of them was offline, only the text in the copy that stays is kept.
 - **The setting:** none; this is a fix. Upstream's branch `fix/room-internal-page-layers` holds a load back the same way
   (`heldBackLoads`), and leaves the rest. If upstream fixes them, take theirs and drop this change.
 - **The files:**
@@ -525,7 +535,7 @@ secrets.
     `src/app/collab/held-edits.ts` (new), and `editor.ts`, `session.ts` and `rooms.ts` beside it;
   - the room: `packages/collab/src/room/session.ts` (`takeAnswer`, `followRoom`, `sendEdits`, `shareDocument`),
     `packages/collab/src/graph-sync.ts` (`holdBackLoad`, `loadBeforeRoom`), `drawn-layers.ts` (new), `own-edits.ts`
-    (new), `node/marks.ts` (new), `saves.ts` (`sendStored`) and `file-pages.ts` beside it, and `isPagePending` in
+    (new), `saves.ts` (`sendStored`) and `file-pages.ts` beside it, and `isPagePending` in
     `packages/core/src/editor/read-only/actions.ts`.
 - **The tests:** `tests/integration/collab/cloud/waiting.test.ts`, `share-link.test.ts`, `held-edits.test.ts`,
   `both-fill.test.ts`, `edited-marks.test.ts`, `shown-pages.test.ts` and `viewer.test.ts`, with
