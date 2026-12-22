@@ -164,6 +164,8 @@
   "statusNotLive": "Non in diretta",
   "statusNotLiveDetail": "Il server ha chiuso la sessione in diretta di questa scheda, quindi le modifiche non passano più tra essa e gli altri. Rientra per vedere la versione più recente.",
   "statusRejoin": "Rientra",
+  "statusConnecting": "Connessione…",
+  "statusConnectingDetail": "Recupero della versione più recente di questo file. Potrai modificarlo appena arriva.",
   "statusSavedTo": "Salvato in {workspace}",
   "statusSavedAgo": "Salvato {time}",
   "statusUpToDate": "Aggiornato",

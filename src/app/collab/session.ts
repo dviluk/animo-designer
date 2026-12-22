@@ -42,6 +42,8 @@ export interface RoomSession {
   readonly status: ComputedRef<RoomStatus>
   /** Whether the room's document has reached this tab, from a peer or the saved copy. */
   readonly hasDocument: Readonly<Ref<boolean>>
+  /** Whether the room has said what it holds and this tab shows it (`CollabRoom.settled`). */
+  readonly settled: Readonly<Ref<boolean>>
   readonly voice: RoomVoice
   /** Who this tab is in the room. */
   readonly identity: RoomIdentity
@@ -144,6 +146,7 @@ export function openRoomSession({
   const peers = shallowRef<RemotePeer[]>([])
   const hasDocument = ref(room.hasDocument())
   const savedCopyLoaded = ref(room.savedCopyLoaded())
+  const settled = ref(room.settled())
   const openedAt = Date.now()
   const now = ref(openedAt)
   /** When the current stretch of being connected to the service that introduces peers began. */
@@ -167,6 +170,7 @@ export function openRoomSession({
   const stopChanges = room.onChange(() => {
     hasDocument.value = room.hasDocument()
     savedCopyLoaded.value = room.savedCopyLoaded()
+    settled.value = room.settled()
   })
 
   function updatePeers() {
@@ -213,6 +217,7 @@ export function openRoomSession({
     peers,
     status,
     hasDocument,
+    settled,
     voice,
     identity,
     leavable,

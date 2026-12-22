@@ -1,4 +1,6 @@
-import { isEqual, uniq } from 'es-toolkit'
+import { isEmptyObject, isEqual, omit, uniq } from 'es-toolkit'
+
+import type { SceneNode } from '@open-pencil/scene-graph'
 
 import { mergeFieldChanges } from './diff'
 import type { DocumentChange, LayerUpdate } from './document-change'
@@ -14,22 +16,29 @@ function rewritesOnly(change: DocumentChange): boolean {
   )
 }
 
+/** One update of a layer doing what two in a row did. */
+function mergeLayerUpdate(earlier: LayerUpdate, update: LayerUpdate): LayerUpdate {
+  const fields = mergeFieldChanges(earlier.fields, update.fields)
+  // A field the second put back as the first found it was changed by neither, taken together.
+  const unchanged = omit(
+    { ...update.unchanged, ...earlier.fields?.before, ...earlier.unchanged },
+    Object.keys(fields?.after ?? {}) as (keyof SceneNode)[]
+  )
+  return {
+    id: update.id,
+    fields,
+    source: mergeFieldChanges(earlier.source, update.source),
+    fig: mergeFieldChanges(earlier.fig, update.fig),
+    ...(!isEmptyObject(unchanged) && { unchanged })
+  }
+}
+
 /** Layer updates as one list, leaving out a layer whose fields all came back as they were. */
 function mergeLayerUpdates(previous: LayerUpdate[], next: LayerUpdate[]): LayerUpdate[] {
   const merged = new Map(previous.map((update) => [update.id, update]))
   for (const update of next) {
     const earlier = merged.get(update.id)
-    merged.set(
-      update.id,
-      earlier
-        ? {
-            id: update.id,
-            fields: mergeFieldChanges(earlier.fields, update.fields),
-            source: mergeFieldChanges(earlier.source, update.source),
-            fig: mergeFieldChanges(earlier.fig, update.fig)
-          }
-        : update
-    )
+    merged.set(update.id, earlier ? mergeLayerUpdate(earlier, update) : update)
   }
   return [...merged.values()].filter((update) => update.fields || update.source || update.fig)
 }

@@ -20,6 +20,7 @@ import { createLocalEdit, mergeLocalEdit } from '../shared-tree/sync'
 import { bindVariableSync } from '../variables'
 import { connectCollabRoom, type CollabRoomConnection } from './connection'
 import { bindRoomImages, type RoomImageStore } from './images'
+import { RELAY_SERVER_PEER } from './protocol'
 import type { JoinCollabRoom } from './transport'
 
 /** Edits an editor recorded, to put on top of the room's copy of its document. */
@@ -44,6 +45,13 @@ export interface RoomEditor extends CollabEditor {
    * when they changed nothing. Without it, what is edited while the room is on its way stays here.
    */
   holdEdits?(): () => HeldEdits | null
+  /**
+   * Whether an edit that takes a while, such as an agent's, is in progress. Undoing it needs the
+   * document it started on, so the room's copy takes the document's place only once it has ended.
+   */
+  isEditing?(): boolean
+  /** Calls back each time `isEditing` turned false; returns the unsubscribe. */
+  onEditingEnded?(handler: () => void): () => void
   /** The page the editor shows now. */
   readonly currentPageId: string
   switchPage(pageId: string): Promise<void>
@@ -70,7 +78,9 @@ export interface CollabRoomOptions {
   /**
    * The editor already shows the room's document, as a stored document opened before its room
    * was: it counts as having the document until the room says it holds another, and what it
-   * takes from the room is no edit of its own, since the room says what is unsaved.
+   * takes from the room is no edit of its own, since the room says what is unsaved. What it reads
+   * from its file stays here until the room's server has answered, or this editor shared its
+   * document: this device's saved copy can be older than what others sent since.
    */
   holdsDocument?: boolean
   /** Where the room keeps its images instead of in its document, as a Cloud room does. */
@@ -102,7 +112,13 @@ export interface CollabRoom {
   hasDocument(): boolean
   /** Whether this device's saved copy of the room has loaded; true at once without one. */
   savedCopyLoaded(): boolean
-  /** Follow `hasDocument` and `savedCopyLoaded` changing; returns the unsubscribe. */
+  /**
+   * Whether the room has said what it holds and the editor shows it, so an edit made now is one
+   * the room's copy no longer takes the place of. True at once for an editor that joined without
+   * a document.
+   */
+  settled(): boolean
+  /** Follow `hasDocument`, `savedCopyLoaded` and `settled` changing; returns the unsubscribe. */
   onChange(handler: () => void): () => void
   /** Follow everyone's presence changing, peers leaving included; returns the unsubscribe. */
   onPresenceChange(handler: () => void): () => void
@@ -228,8 +244,12 @@ export function openCollabRoom({
   // An editor that holds the document shows it from the start; the room's would replace it.
   let hasDocument = holdsDocument
   let savedCopyLoaded = openSavedCopy === undefined
-  /** Whether an editor that holds a stored document has given way to the room's copy of it. */
-  let followsRoom = false
+  /** Whether the editor shows the room's document; one that holds its own gives way to it once. */
+  let followsRoom = !holdsDocument
+  /** Whether the room's server has said what the room holds, or this editor's document became it. */
+  let answered = !holdsDocument
+  /** Whether what the room holds is known, from its server or from this device's saved copy. */
+  let roomKnown = !holdsDocument
   /** Ends the recording of what the person edits while the room is on its way. */
   let stopHolding = holdsDocument ? editor.holdEdits?.() : undefined
   let disposed = false
@@ -260,17 +280,14 @@ export function openCollabRoom({
   function followRoom() {
     const held = takeHeldEdits()
     const edits = editor.isReadOnly() ? null : held
-    const loads = sync.takeHeldBackLoads()
-    if (edits || loads.length > 0) {
-      takeLayers(() => {
-        edits?.undo()
-        sync.applyRoom()
-      })
-      for (const load of loads) syncFileLoad(load)
-    }
+    takeLayers(() => {
+      edits?.undo()
+      sync.applyRoom()
+    })
     // A page shown before the room opened reaches it as one shown later does.
     const shown = sync.loadBeforeRoom(edits?.created)
-    if (!isFileLoadEmpty(shown)) syncFileLoad(shown)
+    if (!isFileLoadEmpty(shown)) sync.holdBackLoad(shown)
+    settleHeldBackLoads(edits?.created)
     takeFromRoom(() => sync.dropLayersOutsideRoom(ownRootId, edits?.created))
     if (edits) sendEdits(edits)
   }
@@ -285,8 +302,9 @@ export function openCollabRoom({
       getSuppressGraphSync: () => false,
       syncLocalEdit: (redone) => mergeLocalEdit(edit, redone)
     })
-    // The document already counts them as edits, from when the person made them.
-    takeFromRoom(() => edits.redo())
+    // The document already counts them as edits, from when the person made them, and they hold
+    // what they derived.
+    takeLayers(() => edits.redo())
     stopCollecting()
     for (const id of edits.created) {
       edit.changed.add(id)
@@ -295,12 +313,21 @@ export function openCollabRoom({
     sync.syncLocalEdit(edit)
   }
 
-  /** Settles a load from the editor's file with the room, and sends what the room lacks. */
-  function syncFileLoad(load: FileLoad) {
+  /**
+   * Settles a load from the editor's file with the room, and sends what the room lacks. `created`
+   * are layers drawn here, which stay when what they were drawn in goes. Until the room's server
+   * has answered the load waits: what this device's saved copy lacks, others may have sent and
+   * changed since, and the file's copy sent beside theirs could take its place.
+   */
+  function syncFileLoad(load: FileLoad, created?: ReadonlySet<string>) {
+    if (!answered || !followsRoom) {
+      sync.holdBackLoad(load)
+      return
+    }
     const settled: { outcome: ReturnType<typeof sync.settleLoad> } = { outcome: null }
     // The room's copy is no edit in progress here, such as an agent's that awaits a call.
     takeLayers(() => {
-      settled.outcome = sync.settleLoad(load)
+      settled.outcome = sync.settleLoad(load, created)
     })
     if (!settled.outcome) return
     sync.syncLoadedInstances(settled.outcome)
@@ -308,30 +335,53 @@ export function openCollabRoom({
     if (!editor.isReadOnly()) sync.sendLoad(settled.outcome)
   }
 
+  function settleHeldBackLoads(created?: ReadonlySet<string>) {
+    if (!answered || !followsRoom) return
+    sync.settleHeldBackLoads((load) => syncFileLoad(load, created))
+  }
+
+  /** Runs `apply` with this editor's graph sync on, though the room's changes are being applied. */
+  function withGraphSync(apply: () => void) {
+    const suppressed = suppressGraphSync
+    suppressGraphSync = false
+    try {
+      apply()
+    } finally {
+      suppressGraphSync = suppressed
+    }
+  }
+
   function refreshDocument() {
     if (disposed) return
     const rootId = readRoot(meta)
     const had = hasDocument
-    hasDocument = rootId === undefined ? holdsDocument : editor.graph.rootId === rootId
-    // The room's document is what a stored document's editor shows once the room holds it.
-    if (holdsDocument && hasDocument && rootId !== undefined && !followsRoom) {
-      followsRoom = true
-      const suppressed = suppressGraphSync
-      suppressGraphSync = false
-      try {
-        followRoom()
-      } finally {
-        suppressGraphSync = suppressed
+    const followed = followsRoom
+    // The room's root can come before its layers, and the editor needs both.
+    if (!followsRoom && roomKnown && rootId !== undefined && ynodes.has(rootId)) {
+      if (editor.isEditing?.() !== true) {
+        followsRoom = true
+        withGraphSync(followRoom)
       }
     }
-    if (hasDocument) documentSync.follow()
+    hasDocument = rootId === undefined ? holdsDocument : editor.graph.rootId === rootId
+    if (hasDocument && followsRoom) documentSync.follow()
     // Newcomers wait for someone who has the file, so peers say whether they do.
     if (presence && awareness.getLocalState()?.hasFile !== hasDocument) {
       awareness.setLocalStateField('hasFile', hasDocument)
     }
     const name = readRoomName(meta)
-    if (hasDocument && name) editor.setDocumentName(name)
-    if (had !== hasDocument) changed()
+    if (hasDocument && followsRoom && name) editor.setDocumentName(name)
+    if (had !== hasDocument || followed !== followsRoom) changed()
+  }
+
+  /** Takes in what the room holds, now that its server has said so. */
+  function takeAnswer() {
+    answered = true
+    roomKnown = true
+    refreshDocument()
+    // An editor that followed this device's saved copy has its file's pages still to settle.
+    withGraphSync(settleHeldBackLoads)
+    changed()
   }
 
   const unregisterYjsObservers = registerYjsObservers({
@@ -344,7 +394,8 @@ export function openCollabRoom({
       suppressGraphSync = value
     },
     applyYjsToGraph: (events) => {
-      adopt(() => sync.applyYjsToGraph(events))
+      // An editor that doesn't follow the room yet takes all of it at once when it does.
+      if (followsRoom) adopt(() => sync.applyYjsToGraph(events))
       refreshDocument()
     }
   })
@@ -367,10 +418,22 @@ export function openCollabRoom({
   })
   if (presence) awareness.setLocalStateField('treeFormat', TREE_FORMAT)
   else awareness.setLocalState(null)
+  // In a room with a server only its answer says what the room holds; a peer's is what that peer
+  // has. In one without, a peer that answers is all there is to ask.
+  let hasServer = false
+  const stopJoins = connection.onPeerJoin((peerId) => {
+    if (peerId === RELAY_SERVER_PEER) hasServer = true
+  })
+  // First of the handlers, so the others find the editor showing what the room holds.
+  const stopAnswer = connection.onSynced((peerId) => {
+    if (!answered && (!hasServer || peerId === RELAY_SERVER_PEER)) takeAnswer()
+  })
+  const stopEditing = holdsDocument ? editor.onEditingEnded?.(refreshDocument) : undefined
 
   void persistence.whenSynced.then(() => {
     if (disposed) return undefined
     savedCopyLoaded = true
+    if (readRoot(meta) !== undefined) roomKnown = true
     refreshDocument()
     changed()
     return undefined
@@ -382,7 +445,10 @@ export function openCollabRoom({
     getYdoc: () => (disposed ? null : ydoc),
     getYnodes: () => (disposed ? null : ynodes),
     getSuppressGraphSync: () => suppressGraphSync,
-    syncLocalEdit: sync.syncLocalEdit,
+    // An edit of a document the room's is still to replace goes with the held edits, or stays.
+    syncLocalEdit: (edit, stored) => {
+      if (followsRoom) sync.syncLocalEdit(edit, stored)
+    },
     syncFileLoad
   })
 
@@ -394,6 +460,7 @@ export function openCollabRoom({
     saves,
     hasDocument: () => hasDocument,
     savedCopyLoaded: () => savedCopyLoaded,
+    settled: () => answered && (followsRoom || readRoot(meta) === undefined),
     onChange(handler) {
       changeHandlers.add(handler)
       return () => changeHandlers.delete(handler)
@@ -407,15 +474,23 @@ export function openCollabRoom({
       takeHeldEdits()
       // Before the root is claimed, which makes the editor follow the room's document data.
       documentSync.share()
+      // The document the room now holds is the one the editor shows.
+      answered = true
+      roomKnown = true
+      followsRoom = true
       sync.syncAllNodesToYjs()
       variableSync.share()
       writeRoomName(meta, editor.documentName)
       refreshDocument()
+      changed()
     },
     roomHasDocument: () => readRoot(meta) !== undefined,
     dispose() {
       if (disposed) return
       stopName()
+      stopJoins()
+      stopAnswer()
+      stopEditing?.()
       takeHeldEdits()
       // Unbinding writes an edit still waiting to be sent, so it runs while the room is open.
       unbindGraphEvents()

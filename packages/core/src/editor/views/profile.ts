@@ -27,6 +27,7 @@ export const EDIT_VIEW: CanvasView = { id: 'edit' }
 /** A host that takes nothing away: the document's kind and the view decide everything. */
 export const NO_HOST_RESTRICTIONS: EditorRestrictions = {
   readOnly: false,
+  editsPaused: false,
   tools: null,
   pathEdits: 'all',
   layerEdits: 'all'
@@ -58,8 +59,11 @@ type DocumentBehaviour = Pick<
   | 'panelsOpen'
 >
 
+/** What the document and its view decide together, before the host's restrictions. */
+type UnrestrictedProfile = Omit<EditorProfile, 'editsPaused'>
+
 /** What the canvas's view decides: how the pointer, keys, chrome, and panels behave. */
-type ViewBehaviour = Omit<EditorProfile, keyof DocumentBehaviour>
+type ViewBehaviour = Omit<UnrestrictedProfile, keyof DocumentBehaviour>
 
 const DESIGN_BEHAVIOUR: DocumentBehaviour = {
   edits: true,
@@ -154,21 +158,23 @@ function commonTools(
 }
 
 /** Narrows a profile by the host's restrictions; a restriction only ever takes away. */
-function restrict(profile: EditorProfile, restrictions: EditorRestrictions): EditorProfile {
+function restrict(profile: UnrestrictedProfile, restrictions: EditorRestrictions): EditorProfile {
   let tools = commonTools(profile.tools, restrictions.tools)
   if (restrictions.readOnly) tools = commonTools(tools, READ_ONLY_TOOLS)
   return {
     ...profile,
     edits: profile.edits && !restrictions.readOnly,
+    editsPaused: restrictions.editsPaused,
     tools,
     // A key whose tool is taken away picks nothing.
     toolKeys: tools
       ? pickBy(profile.toolKeys, (tool) => !!tool && tools.has(tool))
       : profile.toolKeys,
     pathEdits: narrower(PATH_EDIT_LEVELS, profile.pathEdits, restrictions.pathEdits),
-    layerEdits: restrictions.readOnly
-      ? 'none'
-      : narrower(LAYER_EDIT_LEVELS, profile.layerEdits, restrictions.layerEdits)
+    layerEdits:
+      restrictions.readOnly || restrictions.editsPaused
+        ? 'none'
+        : narrower(LAYER_EDIT_LEVELS, profile.layerEdits, restrictions.layerEdits)
   }
 }
 

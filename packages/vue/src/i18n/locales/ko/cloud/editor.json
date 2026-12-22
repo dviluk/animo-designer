@@ -178,6 +178,8 @@
   "statusNotLive": "실시간 편집 중이 아님",
   "statusNotLiveDetail": "서버가 이 탭의 실시간 세션을 종료하여 편집 내용이 다른 사람과 더 이상 동기화되지 않습니다. 최신 버전을 보려면 다시 참여하세요.",
   "statusRejoin": "다시 참여",
+  "statusConnecting": "연결 중…",
+  "statusConnectingDetail": "이 파일의 최신 버전을 가져오는 중입니다. 도착하면 편집할 수 있습니다.",
   "statusSavedTo": "{workspace}에 저장됨",
   "statusSavedAgo": "{time} 저장됨",
   "statusUpToDate": "최신 상태",

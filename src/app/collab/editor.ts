@@ -1,7 +1,8 @@
 import type { RoomEditor } from '@open-pencil/collab'
-import { holdEdits } from '@open-pencil/core'
 
 import type { EditorStore } from '@/app/editor/active-store'
+
+import { takeHeldEdits } from './held-edits'
 
 /** A tab's editor as its room sees it. */
 export function collabEditor(store: EditorStore): RoomEditor {
@@ -16,7 +17,15 @@ export function collabEditor(store: EditorStore): RoomEditor {
     refreshDocumentSettings: () => store.refreshDocumentSettings(),
     isPagePending: (pageId) => store.isPagePending(pageId),
     adoptChanges: (apply) => store.adoptChanges(apply),
-    holdEdits: () => holdEdits(store.graph),
+    holdEdits: () => takeHeldEdits(store),
+    isEditing: () => store.undo.hasOpenEdit,
+    // After the task that ended it, in which another edit can still begin.
+    onEditingEnded: (handler) =>
+      store.undo.onEditsClosed(() =>
+        queueMicrotask(() => {
+          if (!store.undo.hasOpenEdit) handler()
+        })
+      ),
     get currentPageId() {
       return store.state.currentPageId
     },

@@ -165,6 +165,8 @@
   "statusNotLive": "Edycja na żywo wyłączona",
   "statusNotLiveDetail": "Serwer zakończył sesję na żywo tej karty, więc zmiany nie przechodzą już między nią a innymi. Dołącz ponownie, aby zobaczyć najnowszą wersję.",
   "statusRejoin": "Dołącz ponownie",
+  "statusConnecting": "Łączenie…",
+  "statusConnectingDetail": "Pobieranie najnowszej wersji tego pliku. Edycja będzie możliwa, gdy tylko się pojawi.",
   "statusSavedTo": "Zapisano w {workspace}",
   "statusSavedAgo": "Zapisano {time}",
   "statusUpToDate": "Aktualne",

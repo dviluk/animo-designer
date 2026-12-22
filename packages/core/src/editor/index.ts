@@ -5,6 +5,7 @@ export {
 } from './capabilities'
 export type { NodeEditCapability } from './capabilities'
 export {
+  EditsPausedError,
   FixedLayersError,
   MoveOnlyLayersError,
   ReadOnlyDocumentError,
@@ -96,6 +97,7 @@ export {
   canvasRootId,
   EDIT_VIEW,
   NO_HOST_RESTRICTIONS,
+  READ_ONLY_TOOLS,
   resolveEditorProfile,
   stagedSlide
 } from './views'

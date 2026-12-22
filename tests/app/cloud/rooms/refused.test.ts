@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
 import { nextTick } from 'vue'
 
+import { SceneGraph } from '@open-pencil/scene-graph'
 import { asDouble } from '@open-pencil/test-support/doubles'
 import { fetchStub } from '@open-pencil/test-support/fetch' /** A Cloud tab's store, recording what leaving its room did to it. */
 
@@ -104,6 +105,8 @@ describe('a refused tab over time', () => {
     await refreshCloudConnection(server)
     return asDouble<EditorStore>({
       state: { autosaveEnabled: false },
+      graph: new SceneGraph(),
+      setEditsPaused: () => undefined,
       getStorageBinding: () => ({
         providerId: CLOUD_STORAGE_PROVIDER_ID,
         profileId: server.id,

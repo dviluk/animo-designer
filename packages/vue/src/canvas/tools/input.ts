@@ -1,12 +1,16 @@
-import type { Tool } from '@open-pencil/core'
+import { READ_ONLY_TOOLS, resolveEditorProfile, type Tool } from '@open-pencil/core'
 
 import { CANVAS_TOOLS, type CanvasToolContext, type CanvasToolPointer } from './registry'
 
-/** Starts what a press does: the middle button pans with any tool, others go to the active tool. */
+/**
+ * Starts what a press does: the middle button pans with any tool, others go to the active tool.
+ * While edits are paused a tool that makes layers stays picked and does nothing.
+ */
 export function pressCanvasTool(pointer: CanvasToolPointer, context: CanvasToolContext) {
-  const tool =
-    pointer.event.button === 1 ? CANVAS_TOOLS.HAND : CANVAS_TOOLS[context.editor.state.activeTool]
-  tool.press(pointer, context)
+  const { state } = context.editor
+  const tool = pointer.event.button === 1 ? 'HAND' : state.activeTool
+  if (resolveEditorProfile(state).editsPaused && !READ_ONLY_TOOLS.has(tool)) return
+  CANVAS_TOOLS[tool].press(pointer, context)
 }
 
 /** Lets the active tool show what the pointer is over while no drag is held. */

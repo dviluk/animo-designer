@@ -41,7 +41,8 @@ const slides = computed(() => rows.value.flat())
 const onStage = computed(() => store.state.focusedSlideId !== null)
 const canEdit = computed(() => {
   const profile = resolveEditorProfile(store.state)
-  return profile.edits && profile.layerEdits === 'all'
+  // A pause says nothing of who may edit, so the panel stays as it is through one.
+  return profile.edits && (profile.editsPaused || profile.layerEdits === 'all')
 })
 
 const reorder = useFlatReorderDrag<SceneNode>({

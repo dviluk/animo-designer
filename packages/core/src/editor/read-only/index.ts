@@ -37,6 +37,14 @@ export class ReadOnlyDocumentError extends RefusedEditError {
   }
 }
 
+/** Raised by an edit made while the host has paused edits (`setEditsPaused`). */
+export class EditsPausedError extends RefusedEditError {
+  constructor() {
+    super("Can't edit the document while its edits are paused")
+    this.name = 'EditsPausedError'
+  }
+}
+
 /** Raised by an edit to a layer while the host keeps layers as they are (`layerEdits: 'none'`). */
 export class FixedLayersError extends RefusedEditError {
   constructor() {
@@ -82,11 +90,17 @@ function rearrangesOnly(graph: Pick<SceneGraph, 'getNode'>, args: readonly unkno
 }
 
 /**
+ * What records an edit whose writes go straight to the graph. A read-only document leaves the
+ * refusal to what the edit runs; a pause refuses it here, before anything is written.
+ */
+const RECORDING_ACTIONS: ReadonlySet<string> = new Set(['recordEdit', 'recordEditAsync'])
+
+/**
  * The error an action is refused with, or null when it may run: while the profile offers no
- * edits every action outside `READ_ONLY_ACTIONS` is refused; while it offers no layer edits so
- * is every one outside those and `PATH_EDIT_ACTIONS`; and while layers may only move, every one
- * outside those and `MOVE_ACTIONS`, with `POSITION_ACTIONS` let through for positions alone and
- * `REORDER_ACTIONS` for the same children rearranged.
+ * edits, or pauses them, every action outside `READ_ONLY_ACTIONS` is refused; while it offers no
+ * layer edits so is every one outside those and `PATH_EDIT_ACTIONS`; and while layers may only
+ * move, every one outside those and `MOVE_ACTIONS`, with `POSITION_ACTIONS` let through for
+ * positions alone and `REORDER_ACTIONS` for the same children rearranged.
  */
 export function refusalFor(
   action: string,
@@ -94,8 +108,12 @@ export function refusalFor(
   args: readonly unknown[] = [],
   graph?: Pick<SceneGraph, 'getNode'>
 ): RefusedEditError | null {
+  if (profile.edits && profile.editsPaused && RECORDING_ACTIONS.has(action)) {
+    return new EditsPausedError()
+  }
   if (READ_ONLY_ACTIONS.has(action)) return null
   if (!profile.edits) return new ReadOnlyDocumentError()
+  if (profile.editsPaused) return new EditsPausedError()
   if (profile.layerEdits === 'all') return null
   if (profile.layerEdits === 'none')
     return PATH_EDIT_ACTIONS.has(action) ? null : new FixedLayersError()
@@ -107,6 +125,7 @@ export function refusalFor(
 /** The error a change to layers is refused with, or null when the profile allows it. */
 export function layerEditRefusal(profile: EditorProfile): RefusedEditError | null {
   if (!profile.edits) return new ReadOnlyDocumentError()
+  if (profile.editsPaused) return new EditsPausedError()
   if (profile.layerEdits === 'none') return new FixedLayersError()
   if (profile.layerEdits === 'move') return new MoveOnlyLayersError()
   return null
@@ -123,7 +142,8 @@ export function guardEdits<T extends object>(
   const descriptors = Object.getOwnPropertyDescriptors(editor)
   for (const [name, descriptor] of Object.entries(descriptors)) {
     const action: unknown = descriptor.value
-    if (typeof action !== 'function' || READ_ONLY_ACTIONS.has(name)) continue
+    const alwaysRuns = READ_ONLY_ACTIONS.has(name) && !RECORDING_ACTIONS.has(name)
+    if (typeof action !== 'function' || alwaysRuns) continue
     descriptor.value = (...args: unknown[]): unknown => {
       const refused = refusal(name, args)
       if (refused) throw refused
@@ -195,6 +215,24 @@ export function createReadOnlyActions(
   }
 
   /**
+   * Refuses every edit, undo and redo included, until called again with `false`, as while a
+   * document's room has not answered. What is being edited ends, kept; the tool stays picked.
+   */
+  function setEditsPaused(editsPaused: boolean): void {
+    if (ctx.state.hostRestrictions.editsPaused === editsPaused) return
+    if (editsPaused) {
+      const tool = ctx.state.activeTool
+      // Picking Move keeps a pen path as the layer drawn so far, which ending edits would drop.
+      pickTool('SELECT')
+      endEdits()
+      ctx.setActiveTool(tool)
+    }
+    ctx.state.hostRestrictions = { ...ctx.state.hostRestrictions, editsPaused }
+    ctx.emitEditorEvent('document:restrictions-changed')
+    ctx.requestRepaint()
+  }
+
+  /**
    * Narrows what the editor offers, as a host that is not a general design tool does: only some
    * tools, path edits that move handles alone, or layers kept as they are. Each restriction given
    * replaces the one before; one left out stays. A tool no longer on offer gives way to Move.
@@ -247,12 +285,13 @@ export function createReadOnlyActions(
   }
 
   /**
-   * Why undo or redo is refused: a read-only document, or a step from before the host restricted
-   * layers, which would change them again.
+   * Why undo or redo is refused: a read-only document, paused edits, or a step from before the
+   * host restricted layers, which would change them again.
    */
   function historyRefusal(step: HistoryStep): RefusedEditError | null {
     const profile = judgedProfile()
     if (!profile.edits) return new ReadOnlyDocumentError()
+    if (profile.editsPaused) return new EditsPausedError()
     if (profile.layerEdits === 'all' || !fixedAt) return null
     // A nudge the person just made is the step undo takes back, once it is recorded.
     flushPendingStep()
@@ -280,6 +319,7 @@ export function createReadOnlyActions(
   return {
     actions: {
       setReadOnly,
+      setEditsPaused,
       setHostRestrictions,
       asHost,
       setMovePolicy: movePolicy.setMovePolicy,

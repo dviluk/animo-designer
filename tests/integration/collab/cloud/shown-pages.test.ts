@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import type { SceneGraph } from '@open-pencil/scene-graph'
+import { exportFigFile } from '@open-pencil/core/io/formats/fig'
+import { initCodec } from '@open-pencil/kiwi/fig/codec'
+import { SceneGraph } from '@open-pencil/scene-graph'
 
 import { openCloudDocumentRoom } from '@/app/cloud/rooms/live'
 
@@ -15,7 +17,9 @@ import {
   until
 } from '#tests/helpers/collab/cloud'
 import {
+  lookOn,
   pageNamed,
+  RED,
   save,
   settle,
   showPage,
@@ -38,6 +42,20 @@ const widenCard = (graph: SceneGraph) =>
 
 /** Ada showed Cover alone, so the room lacks More, which Grace shows before her room opens. */
 const ROOM_WITHOUT_MORE = { adaShows: ['Cover'], shownFirst: 'More', ada: widenCard }
+
+/** A card on Cover, a Button on Parts, and an instance of it on Screens. */
+async function designWithComponent(): Promise<Uint8Array> {
+  await initCodec()
+  const graph = new SceneGraph()
+  const [cover] = graph.getPages()
+  graph.updateNode(cover.id, { name: 'Cover' })
+  graph.createNode('FRAME', cover.id, { name: 'Card', width: 40, height: 40 })
+  const parts = graph.addPage('Parts')
+  const button = graph.createNode('COMPONENT', parts.id, { name: 'Button', width: 40, height: 40 })
+  graph.createNode('RECTANGLE', button.id, { name: 'Fill', width: 20, height: 20, fills: [RED] })
+  graph.createInstance(button.id, graph.addPage('Screens').id, { name: 'Use' })
+  return exportFigFile(graph)
+}
 
 const WHOLE = { Cover: ['Card 240x40', 'Badge 40x40'], More: ['Six 40x40', 'Seven 40x40'] }
 
@@ -121,6 +139,41 @@ describe('a page shown before the room opened', () => {
     expect(await seen()).toEqual(
       everywhere({ Cover: ['Card 40x40', 'Badge 40x40'], More: ['Six 40x40', 'Seven 240x40'] })
     )
+  })
+
+  for (const shown of ['before the room opened', 'meanwhile'] as const) {
+    test(`takes the room’s copy where this device’s saved copy lacks it, shown ${shown}`, async () => {
+      const { seen } = await graceMeetsRoom({
+        visitedBefore: true,
+        shownFirst: shown === 'meanwhile' ? undefined : 'More',
+        ada(graph) {
+          graph.updateNode(topLayer(graph, 'More', 'Seven').id, { width: 240 })
+          graph.createNode('FRAME', pageNamed(graph, 'More'), { name: 'Ada', width: 9, height: 9 })
+        },
+        grace: (store) => (shown === 'meanwhile' ? showPage(store, 'More') : undefined)
+      })
+      expect(await seen()).toEqual(
+        everywhere({
+          Cover: ['Card 40x40', 'Badge 40x40'],
+          More: ['Six 40x40', 'Seven 240x40', 'Ada 9x9']
+        })
+      )
+    })
+  }
+
+  test('keeps its instance of a component whose page nobody opened, and that page', async () => {
+    const { grace, seen } = await graceMeetsRoom({
+      file: await designWithComponent(),
+      adaShows: ['Cover'],
+      ada: widenCard,
+      shownFirst: 'Screens'
+    })
+    expect(await seen()).toEqual(
+      everywhere({ Cover: ['Card 240x40'], Parts: ['Button 40x40'], Screens: ['Use 40x40'] })
+    )
+    expect(lookOn(grace.graph, 'Screens', 'Use').children).toMatchObject([
+      { name: 'Fill', fill: 'red' }
+    ])
   })
 
   for (const seeded of [false, true]) {

@@ -224,6 +224,8 @@ export const cloudMessageDefaults = {
   statusNotLiveDetail:
     'The server ended this tab’s live session, so edits no longer pass between it and others. Rejoin to see the latest version.',
   statusRejoin: 'Rejoin',
+  statusConnecting: 'Connecting…',
+  statusConnectingDetail: 'Getting the latest version of this file. You can edit once it’s here.',
   statusSavedTo: params('Saved to {workspace}'),
   statusSavedAgo: params('Saved {time}'),
   statusUpToDate: 'Up to date',

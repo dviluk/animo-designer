@@ -24,6 +24,7 @@ import { IS_BROWSER } from '@/constants'
 
 import { cloudShareLinkTabs, rememberShareLinkTab } from '../reports/tabs'
 import { leaveCloudRoom, leaveRefusedRoom, openCloudDocumentRoom, stopWithTab } from '../rooms/live'
+import { awaitRoom, type RoomWait } from '../rooms/wait'
 import { normalizeCloudServerURL } from '../servers/address'
 import { cloudServers } from '../servers/store'
 import { cloudFetch, cloudServerFetch, discoverCloudServer } from '../sessions/connection'
@@ -121,6 +122,8 @@ export async function openCloudShareLink(link: CloudShareLink): Promise<'opened'
     new File([Uint8Array.from(bytes)], `${name}.fig`, { type: 'application/octet-stream' })
   )
   rememberShareLinkTab(store, link)
+  const wait = discovery.capabilities.collaboration ? awaitRoom(store) : undefined
+  wait?.startClock()
   // The copy may open in a reused tab still in this link's room as a guest, whose ticket would
   // hold it to the guest's permission; it joins again below with this one's.
   leaveCloudRoom(store)
@@ -130,8 +133,7 @@ export async function openCloudShareLink(link: CloudShareLink): Promise<'opened'
   }
   // Without a room nothing else sets the permission, and a reused tab may have been view-only.
   store.setReadOnly(resolution.permission === 'view')
-  if (!discovery.capabilities.collaboration) return 'opened'
-  await joinShareRoom(store, link, client, input)
+  if (wait) await joinShareRoom(store, link, client, input, wait)
   return 'opened'
 }
 
@@ -142,13 +144,15 @@ const shareJoins = new WeakMap<EditorStore, symbol>()
  * Puts a link's tab into the document's room with the access its ticket grants. The tab joins
  * again when that access changes, as when the owner fills or frees their storage, or when the
  * document is restored to a version and moves to a new room. A join that a newer one, or another
- * document in the tab, overtook while its ticket was on the way does nothing.
+ * document in the tab, overtook while its ticket was on the way does nothing. `wait` is the tab's
+ * wait for the room, which this ends unless the room it opens does.
  */
 async function joinShareRoom(
   store: EditorStore,
   link: CloudShareLink,
   client: Awaited<ReturnType<typeof shareLinkClient>>['client'],
-  input: { secret: string; guestName: string; guestId: string }
+  input: { secret: string; guestName: string; guestId: string },
+  wait: RoomWait
 ): Promise<void> {
   const join = Symbol('share room join')
   shareJoins.set(store, join)
@@ -160,13 +164,18 @@ async function joinShareRoom(
   try {
     first = await client.getSharedCollaborationTicket(link.shareId, input)
   } catch (error) {
-    if (!current()) return
-    // The tab stays read-only and says it is not live, rather than take edits nobody receives.
-    console.warn('[Cloud] Joining the shared document’s room failed:', error)
-    leaveRefusedRoom(store, { permission: 'view', canSave: false })
+    // The tab turns read-only and says it is not live, rather than take edits nobody receives.
+    if (current()) {
+      console.warn('[Cloud] Joining the shared document’s room failed:', error)
+      leaveRefusedRoom(store, { permission: 'view', canSave: false })
+    }
+    wait.end()
     return
   }
-  if (!current() || first.provider !== 'relay' || !first.serverURL) return
+  if (!current() || first.provider !== 'relay' || !first.serverURL) {
+    wait.end()
+    return
+  }
   const room = openCloudDocumentRoom(store, {
     roomId: first.roomId,
     transport: cloudTicketRelayJoin(
@@ -177,10 +186,10 @@ async function joinShareRoom(
         onRestored: () => {
           if (!current()) return
           // The old session ends before the next ticket is asked for, and the tab takes no
-          // edits until the new room says what it may do.
+          // edits until the new room says what it may do and holds.
+          const next = awaitRoom(store)
           leaveCloudRoom(store)
-          store.setReadOnly(true)
-          void joinShareRoom(store, link, client, input)
+          void joinShareRoom(store, link, client, input, next)
         },
         // A guest has no account to save with, so leaving is all a refusal changes.
         onRefused: () => leaveRefusedRoom(store, { permission: first.permission, canSave: false })
@@ -194,7 +203,10 @@ async function joinShareRoom(
       shareId: link.shareId,
       share: input,
       objectFetch: storageFetch
-    })
+    }),
+    wait
   })
+  // After a restore the clock starts here: until the ticket came the tab's access was unknown.
+  wait.startClock()
   stopWithTab(store, room)
 }

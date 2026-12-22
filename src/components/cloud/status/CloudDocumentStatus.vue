@@ -27,7 +27,8 @@ const {
   atStorageLimit = false,
   canManagePlan = false,
   notLive = false,
-  canRejoin = false
+  canRejoin = false,
+  connecting = false
 } = defineProps<{
   state: CloudSyncState
   workspace: string
@@ -42,6 +43,8 @@ const {
   notLive?: boolean
   /** Whether rejoining loses nothing, which holds once the tab's changes are saved. */
   canRejoin?: boolean
+  /** The tab's edits wait for its live session to say what the document holds now. */
+  connecting?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -68,8 +71,19 @@ function act(action: 'share' | 'openWorkspace' | 'resolve' | 'retry' | 'rejoin' 
 const showsNotLive = computed(
   () => notLive && state !== 'conflict' && state !== 'error' && state !== 'trashed'
 )
+/** A viewer waits for nothing, and what needs a choice still shows first. */
+const showsConnecting = computed(
+  () =>
+    connecting &&
+    !notLive &&
+    !viewOnly &&
+    state !== 'conflict' &&
+    state !== 'error' &&
+    state !== 'trashed'
+)
 const syncAttribute = computed(() => {
   if (showsNotLive.value) return 'not-live'
+  if (showsConnecting.value) return 'connecting'
   return viewOnly ? 'view' : state
 })
 const popover = usePopoverUI({ content: 'w-72 p-3' })
@@ -81,6 +95,9 @@ const summary = computed(() => {
     return { label: m.statusStorageFull, detail: m.statusStorageFullDetail }
   }
   if (viewOnly) return { label: m.viewOnly, detail: m.statusViewOnlyDetail }
+  if (showsConnecting.value) {
+    return { label: m.statusConnecting, detail: m.statusConnectingDetail }
+  }
   const summaries: Record<CloudSyncState, { label: string; detail: string }> = {
     synced: {
       label: m.statusSavedTo({ workspace }),
@@ -108,17 +125,18 @@ const summary = computed(() => {
         <icon-lucide-unplug v-if="showsNotLive" class="size-3.5" />
         <icon-lucide-hard-drive v-else-if="viewOnly && atStorageLimit" class="size-3.5" />
         <icon-lucide-eye v-else-if="viewOnly" class="size-3.5" />
-        <icon-lucide-cloud-check v-else-if="state === 'synced'" class="size-3.5" />
         <icon-lucide-loader-circle
-          v-else-if="state === 'uploading'"
+          v-else-if="showsConnecting || state === 'uploading'"
           class="size-3.5 animate-spin motion-reduce:animate-none"
         />
+        <icon-lucide-cloud-check v-else-if="state === 'synced'" class="size-3.5" />
         <icon-lucide-cloud-off v-else-if="state === 'offline'" class="size-3.5" />
         <icon-lucide-cloud-upload v-else-if="state === 'pending'" class="size-3.5" />
         <icon-lucide-git-compare-arrows v-else-if="state === 'conflict'" class="size-3.5" />
         <icon-lucide-trash-2 v-else-if="state === 'trashed'" class="size-3.5" />
         <icon-lucide-circle-alert v-else class="size-3.5" />
         <span v-if="showsNotLive" :class="ui.triggerLabel()">{{ t.statusNotLive }}</span>
+        <span v-else-if="showsConnecting" :class="ui.triggerLabel()">{{ t.statusConnecting }}</span>
         <span v-else-if="viewOnly || state === 'conflict'" :class="ui.triggerLabel()">
           {{ viewOnly ? (atStorageLimit ? t.statusStorageFull : t.viewOnly) : t.statusResolve }}
         </span>
@@ -134,6 +152,10 @@ const summary = computed(() => {
             <icon-lucide-git-compare-arrows v-else-if="state === 'conflict'" class="size-4" />
             <icon-lucide-circle-alert v-else-if="state === 'error'" class="size-4" />
             <icon-lucide-trash-2 v-else-if="state === 'trashed'" class="size-4" />
+            <icon-lucide-loader-circle
+              v-else-if="showsConnecting"
+              class="size-4 animate-spin motion-reduce:animate-none"
+            />
             <icon-lucide-cloud-off v-else-if="state === 'offline'" class="size-4" />
             <icon-lucide-cloud class="size-4" v-else />
           </span>

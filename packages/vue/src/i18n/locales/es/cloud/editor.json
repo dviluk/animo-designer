@@ -164,6 +164,8 @@
   "statusNotLive": "Sin edición en vivo",
   "statusNotLiveDetail": "El servidor terminó la sesión en vivo de esta pestaña, así que los cambios ya no pasan entre ella y los demás. Vuelve a unirte para ver la versión más reciente.",
   "statusRejoin": "Volver a unirse",
+  "statusConnecting": "Conectando…",
+  "statusConnectingDetail": "Obteniendo la versión más reciente de este archivo. Podrás editarlo en cuanto llegue.",
   "statusSavedTo": "Guardado en {workspace}",
   "statusSavedAgo": "Guardado {time}",
   "statusUpToDate": "Actualizado",

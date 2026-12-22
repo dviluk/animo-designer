@@ -70,6 +70,7 @@ export class UndoManager<C = unknown> {
   private replaying = 0
   private openEdits = 0
   private readonly settlers = new Set<() => void>()
+  private readonly editsClosed = new Set<() => void>()
   private readonly limit: number
   private readonly applyChange: (change: C, side: UndoSide) => void
   private readonly merge: ((previous: C, next: C) => C | null) | undefined
@@ -298,7 +299,23 @@ export class UndoManager<C = unknown> {
       if (!open) return
       open = false
       this.openEdits--
+      if (this.openEdits > 0) return
+      for (const closed of this.editsClosed) closed()
     }
+  }
+
+  /** Whether an edit opened with `openEdit` has not ended, so its step is not recorded yet. */
+  get hasOpenEdit(): boolean {
+    return this.openEdits > 0
+  }
+
+  /**
+   * Calls back each time the last open edit has ended, its step recorded or rolled back; returns
+   * the unsubscribe.
+   */
+  onEditsClosed(handler: () => void): () => void {
+    this.editsClosed.add(handler)
+    return () => this.editsClosed.delete(handler)
   }
 
   /**

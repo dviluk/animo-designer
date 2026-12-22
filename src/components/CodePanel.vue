@@ -170,8 +170,11 @@ const stylingOptions = computed(() => [
 const shownStyling = computed(() =>
   !readOnly.value && codeStyling.value === 'tailwind-variants' ? 'tailwind' : codeStyling.value
 )
-/** A read-only document's code is read, never previewed or applied back. */
-const codeReadOnly = computed(() => readOnly.value || !resolveEditorProfile(store.state).edits)
+/** A document that takes no edits has its code read, never previewed or applied back. */
+const codeReadOnly = computed(() => {
+  const profile = resolveEditorProfile(store.state)
+  return readOnly.value || !profile.edits || profile.editsPaused
+})
 const editorLabel = computed(() => {
   if (source.value === 'html-css') return code.value.editorHTMLCSSLabel
   if (source.value === 'vue') return code.value.sourceVue

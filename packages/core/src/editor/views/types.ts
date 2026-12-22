@@ -31,6 +31,11 @@ export interface EditorRestrictions {
    * and copied from, not changed.
    */
   readOnly: boolean
+  /**
+   * Edits stop for a moment, as while a document's room has not answered yet. Unlike `readOnly` it
+   * says nothing of what the person may do, so tools and panels stay as they are.
+   */
+  editsPaused: boolean
   /** The only tools the host offers, or null to leave the profile's tools as they are. */
   tools: ReadonlySet<Tool> | null
   /** How much of a path vector edit mode may change. */
@@ -90,13 +95,18 @@ export interface EditorProfile {
    * text editing, value scrubbing, guide editing, and layer drags.
    */
   edits: boolean
+  /**
+   * Whether edits are refused for a moment, the host's own included, in a document that otherwise
+   * takes them. What says who may edit, such as a panel's controls, reads `edits`.
+   */
+  editsPaused: boolean
   /** The tools on offer, or null for every tool. */
   tools: ReadonlySet<Tool> | null
   /** How much of a path vector edit mode may change: anything, or only its handles. */
   pathEdits: PathEdits
   /**
    * Whether layers may change: the canvas's edit handles, layer drags, text editing, value
-   * scrubbing, and guide editing. None while the document is read-only.
+   * scrubbing, and guide editing. None while the document is read-only or edits are paused.
    */
   layerEdits: LayerEdits
   /** Which tool each key picks, by shortcut (`R`, `Shift+S`), as TanStack Hotkeys spells it. */

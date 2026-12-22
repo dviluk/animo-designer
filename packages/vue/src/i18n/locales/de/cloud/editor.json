@@ -164,6 +164,8 @@
   "statusNotLive": "Nicht live",
   "statusNotLiveDetail": "Der Server hat die Live-Sitzung dieses Tabs beendet, daher gehen Änderungen nicht mehr zwischen ihm und anderen hin und her. Tritt erneut bei, um die neueste Version zu sehen.",
   "statusRejoin": "Erneut beitreten",
+  "statusConnecting": "Verbindung wird hergestellt…",
+  "statusConnectingDetail": "Die neueste Version dieser Datei wird geladen. Sobald sie da ist, kannst du sie bearbeiten.",
   "statusSavedTo": "In {workspace} gespeichert",
   "statusSavedAgo": "Gespeichert {time}",
   "statusUpToDate": "Aktuell",

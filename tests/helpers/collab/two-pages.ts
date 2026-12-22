@@ -1,3 +1,6 @@
+import { IndexeddbPersistence } from 'y-indexeddb'
+import * as Y from 'yjs'
+
 import { COLLAB_ACTIONS, type JoinCollabRoom } from '@open-pencil/collab'
 import { exportFigFile } from '@open-pencil/core/io/formats/fig'
 import { initCodec } from '@open-pencil/kiwi/fig/codec'
@@ -17,7 +20,7 @@ import {
   until,
   type Relay
 } from './cloud'
-import { pageNamed, save, settle, showPage, tabReading, type Reader } from './component-tabs'
+import { save, settle, showPage, tabReading, type Reader } from './component-tabs'
 
 export const PAGES = ['Cover', 'More'] as const
 
@@ -42,17 +45,51 @@ export async function storedDesign(): Promise<Uint8Array> {
 /** Each page's layers in order, with their sizes. */
 export const pagesOf = (graph: SceneGraph) =>
   Object.fromEntries(
-    PAGES.map((page) => [
-      page,
-      graph
-        .getChildren(pageNamed(graph, page))
-        .map(({ name, width, height }) => `${name} ${width}x${height}`)
-    ])
+    graph
+      .getPages()
+      .map((page) => [
+        page.name,
+        graph.getChildren(page.id).map(({ name, width, height }) => `${name} ${width}x${height}`)
+      ])
   )
 
 export async function showEveryPage(store: EditorStore) {
-  for (const page of [...PAGES].reverse()) await showPage(store, page)
+  for (const page of store.graph.getPages().toReversed()) await showPage(store, page.name)
   await settle()
+}
+
+/** What this device's saved copy of a room holds. */
+async function readSavedCopy(roomId: string): Promise<Uint8Array> {
+  const doc = new Y.Doc()
+  const copy = new IndexeddbPersistence(`op-room-${roomId}`, doc)
+  await copy.whenSynced
+  const state = Y.encodeStateAsUpdate(doc)
+  await copy.destroy()
+  return state
+}
+
+/** Gives this device a saved copy of a room that holds `state`. */
+async function writeSavedCopy(roomId: string, state: Uint8Array) {
+  const doc = new Y.Doc()
+  const copy = new IndexeddbPersistence(`op-room-${roomId}`, doc)
+  await copy.whenSynced
+  Y.applyUpdate(doc, state)
+  await settle()
+  await copy.destroy()
+}
+
+/** Grace is the first in the design's room, with only its first page shown, and leaves. */
+async function graceVisits(relay: Relay, documentId: string, file: Uint8Array) {
+  const store = await tabReading('this thread', file)
+  const visit = joinRoom(relay, store, { documentId, name: 'Grace' })
+  await until(() => visit.session.roomHasDocument())
+  await settle()
+  visit.stop()
+  visit.session.dispose()
+  const roomId = cloudRoomId(documentId)
+  const saved = await readSavedCopy(roomId)
+  await forgetSavedCopy(roomId)
+  return saved
 }
 
 /** Ada edits the design in its room, on `pages`, and leaves before anyone saves. */
@@ -104,6 +141,10 @@ function recordingUpdates(join: JoinCollabRoom, sent: Uint8Array[]): JoinCollabR
  */
 export async function graceMeetsRoom(options: {
   reader?: Reader
+  /** The design, `storedDesign` unless given. */
+  file?: Uint8Array
+  /** Grace's device keeps a copy of the room from before Ada came, with Cover alone. */
+  visitedBefore?: boolean
   /** The pages Ada shows, whose layers the room then holds. */
   adaShows?: readonly string[]
   /** The page Grace shows before her room opens. */
@@ -114,8 +155,10 @@ export async function graceMeetsRoom(options: {
 }) {
   const relay = await startRelay()
   const documentId = crypto.randomUUID()
-  const file = await storedDesign()
+  const file = options.file ?? (await storedDesign())
+  const saved = options.visitedBefore ? await graceVisits(relay, documentId, file) : null
   await adaEdits(relay, documentId, file, options.ada, { pages: options.adaShows })
+  if (saved) await writeSavedCopy(cloudRoomId(documentId), saved)
   const grace = await tabReading(options.reader ?? 'this thread', file)
   if (options.shownFirst) await showPage(grace, options.shownFirst)
   await settle()
@@ -151,7 +194,7 @@ export async function graceMeetsRoom(options: {
   return { grace, sent, seen }
 }
 
-export const everywhere = (pages: Record<(typeof PAGES)[number], string[]>) => ({
+export const everywhere = (pages: Record<string, string[]>) => ({
   window: pages,
   newcomer: pages,
   saved: pages

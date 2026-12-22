@@ -163,6 +163,8 @@
   "statusNotLive": "未在实时编辑",
   "statusNotLiveDetail": "服务器已结束此标签页的实时会话，编辑不再与他人同步。重新加入以查看最新版本。",
   "statusRejoin": "重新加入",
+  "statusConnecting": "正在连接…",
+  "statusConnectingDetail": "正在获取此文件的最新版本。获取后即可编辑。",
   "statusSavedTo": "已保存到 {workspace}",
   "statusSavedAgo": "保存于 {time}",
   "statusUpToDate": "已是最新",

@@ -415,10 +415,11 @@ secrets.
   the message `versionUnchanged` in `packages/vue/src/i18n/messages/cloud/editor.ts` and each locale's
   `cloud/editor.json`, and the test in `packages/cloud/tests/integration/server/documents/versions.test.ts`.
 
-## The fifteenth change: a window that meets its room late takes nothing from it, and loses nothing
+## The fifteenth change: a stored design takes no edits until its room has answered, and loses nothing
 
 - **What upstream does:** a design opens from its file, and its room arrives later: after the first page shows, and
-  again when a restore or a removed share moves the design to a new room. Three things went wrong in between:
+  again when a restore, another account or a removed share moves the window to a room. Three things went wrong in
+  between:
   - An edit made meanwhile was sent as the whole layer, from the file's copy. It overwrote whatever someone else had
     changed on that layer without saving yet: a rename put their new width back.
   - A page only read meanwhile was sent the same way, and overwrote their unsaved changes on it with nobody editing.
@@ -430,33 +431,71 @@ secrets.
   was swallowed with the room's whole update (`applyRemote`, `packages/collab/src/room/connection.ts`).
 - **Why we change it:** the first three lose work with no warning, and a viewer sees an old design as the current one.
 - **What it does:**
-  - The window records what the person edits while its room is on its way. When the room arrives, those edits come off,
-    the room's copy takes the file's place, and they go back on top, each writing only the fields and the places it
-    changed. A layer they drew is sent whole. An edit of a layer someone else deleted does nothing, and a layer drawn
-    inside one moves to its page.
-  - A page loaded meanwhile waits for the room and is settled with it as any later load is: the room's copy wins.
+  - **The wait.** From before the window asks for the room's ticket until the room has said what it holds, the design
+    takes no edits: at an open, after a restore, at a change of account and on a shared link. Looking, moving around and
+    selecting go on, and the tools and panels stay as an editor's. After one second the status beside the design's name
+    says "Connecting…". A new design the server doesn't have yet stays open for editing.
+  - **An agent's edit waits** for the room and then runs; it is never refused for this. So does an agent's undo.
+  - **A room that takes ten seconds** leaves the design open for editing, or twenty once its relay has greeted the
+    window: the relay greets before it loads the room, which takes it seven to eleven seconds for the largest design.
+    When the relay leaves again, the ten seconds count, from the start of the join. The clock counts at most one second
+    for each time the window was too busy to hear the room, so a large design still being laid out doesn't use it up.
+  - **What is edited from then on is recorded.** When the room arrives, those edits come off, the room's copy takes the
+    file's place, and they go back on top, each writing only the fields and the places it changed. A layer drawn here is
+    sent whole; when what it was drawn in is gone, it moves to its page, or to the first page left.
+  - **An edit still under way** when the room answers, as an agent's can be after a change of account, ends first: the
+    room's copy comes in after it, so it can still be undone or rolled back whole.
+  - **What the window read from its file** waits for the server's own answer, not for this device's saved copy of the
+    room, which can be older, and is settled then as any later load is: the room's copy wins.
   - A page shown before the room opened, which the room lacks, is sent as one shown later is. A viewer keeps it on
     screen and sends nothing.
-  - An undo, of these edits or of any other, puts back only its own marks of edited fields
-    (`source.editedFields`). A save writes an unmarked field as the file had it, so undoing a rename made the save drop
-    a width someone else had set since.
+  - An undo puts back only its own marks of edited fields (`source.editedFields`), and only while the field holds what
+    its edit left there; a step records that too for a field its edit marked without changing (`LayerUpdate.unchanged`).
+    A save writes an unmarked field as the file had it, so undoing a rename made the save drop a width someone else had
+    set since.
   - The read-only guard lets `isPagePending` through, as the read it is.
-- **The limits:**
+- **The limits, only once editing has opened without an answer** (after ten seconds, or twenty with the relay there):
+  - A component edited then overwrites what someone overrode in its instances meanwhile.
+  - Undoing a deletion made then brings back the file's copy of the layer, without what others changed on it.
+  - A page moved then goes back to where the room has it, and a page added first ends up last.
+  - A variable edited then can be lost to the room's value.
+  - A layout that ran after an edit counts as part of it.
+  - A layer moved into a frame someone deleted goes back to where the room has it, and jumps.
+  - An edit on a page this device's saved copy of the room lacks can still collide with what someone else changed there.
+  - An instance made then can show its component as the file had it, until the component changes again; a save has it
+    right.
+- **The other limits:**
+  - An instance on a page shown before the room answered can show a component as the file had it, though the room holds
+    a newer copy, until the component changes again; a save has it right. Refreshing it at the join (`syncInstance`)
+    gave a resized instance the wrong sizes, which the room would then hold.
+  - An agent's edit under way when a version is restored fails, since its document is replaced.
+  - HTML/CSS still open in the code panel when the account changes is dropped, as its commit is refused in the wait.
   - A window left on an older version also sends the pages it had open that the room lacks, as it already did for a page
     it shows after joining. A window can't tell that it is older when it joins: its ticket names no version, and the
     window doesn't keep which one it read. Reading the newer version before joining would close it (the tenth change's
     first limit).
   - Two windows that open a design at the same moment on an empty room can still both send it.
 - **The setting:** none; this is a fix. Upstream's branch `fix/room-internal-page-layers` holds a load back the same way
-  (`heldBackLoads`), and leaves the other two. If upstream fixes them, take theirs and drop this change.
-- **The files:** `packages/core/src/editor/history/held-edits.ts` (new), `document-change.ts` and `restore.ts`
-  (`restoredMarks`) beside it, `packages/collab/src/room/session.ts` (`followRoom`, `sendEdits`),
-  `packages/collab/src/graph-sync.ts` (`takeHeldBackLoads`, `loadBeforeRoom`, `dropLayersOutsideRoom`),
-  `packages/collab/src/file-pages.ts`, `src/app/collab/editor.ts`, and `isPagePending` in
-  `packages/core/src/editor/read-only/actions.ts`.
-- **The tests:** `tests/integration/collab/cloud/held-edits.test.ts`, `shown-pages.test.ts` and `viewer.test.ts`, with
-  `tests/helpers/collab/two-pages.ts`, and two undo cases in
-  `packages/core/tests/editor/history/concurrent.test.ts`.
+  (`heldBackLoads`), and leaves the rest. If upstream fixes them, take theirs and drop this change.
+- **The files:**
+  - the pause: `packages/core/src/editor/read-only/` (`setEditsPaused`, `EditsPausedError`), `views/profile.ts` and
+    `views/types.ts` (`editsPaused`), `src/app/editor/edit-pause.ts` (new), `src/app/automation/execution/lock.ts`,
+    `src/app/automation/bridge/app-handlers.ts`, `packages/vue/src/canvas/tools/input.ts`, `SlidesPanel.vue`,
+    `CodePanel.vue` and `renameDocument` (`src/app/document/io/source/actions.ts`);
+  - the wait: `src/app/cloud/rooms/wait.ts` (new), `rooms/live.ts`, `sharing/link.ts`, and its status in
+    `src/components/cloud/status/`, with two words in every language (`cloud/editor`);
+  - the held edits: `packages/core/src/editor/history/held-edits.ts` (new), `document-change.ts`, `merge.ts` and
+    `restore.ts` (`restoredMarks`) beside it, `packages/scene-graph/src/undo.ts` (`onEditsClosed`),
+    `src/app/collab/held-edits.ts` (new), `src/app/collab/editor.ts` and `session.ts`;
+  - the room: `packages/collab/src/room/session.ts` (`takeAnswer`, `followRoom`, `sendEdits`),
+    `packages/collab/src/graph-sync.ts` (`holdBackLoad`, `loadBeforeRoom`), `drawn-layers.ts` (new) and
+    `file-pages.ts` beside it, and `isPagePending` in `packages/core/src/editor/read-only/actions.ts`.
+- **The tests:** `tests/integration/collab/cloud/waiting.test.ts`, `share-link.test.ts`, `held-edits.test.ts`,
+  `shown-pages.test.ts` and `viewer.test.ts`, with `tests/helpers/collab/two-pages.ts` and `open-tab.ts`;
+  `tests/app/cloud/rooms/wait.test.ts`, `tests/app/automation/execution/lock.test.ts` and
+  `tests/app/collab/held-edits.test.ts`; and cases in `packages/core/tests/editor/read-only.test.ts` and
+  `history/concurrent.test.ts`, `packages/scene-graph/tests/undo/open-edit.test.ts` and
+  `packages/vue/tests/canvas/tools/input.test.ts`.
 
 ## What still reaches outside
 

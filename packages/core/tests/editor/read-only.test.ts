@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createEditor, executeAtomicTool, ReadOnlyDocumentError } from '@open-pencil/core'
+import {
+  createEditor,
+  EditsPausedError,
+  executeAtomicTool,
+  ReadOnlyDocumentError,
+  resolveEditorProfile
+} from '@open-pencil/core'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { ALL_TOOLS } from '@open-pencil/core/tools'
 import { getNodeOrThrow } from '@open-pencil/test-support/assert'
@@ -159,5 +165,81 @@ describe('read-only documents', () => {
     expect(editor.undo.canUndo).toBe(true)
     expect(() => editor.undo.undo()).toThrow(ReadOnlyDocumentError)
     expect(getNodeOrThrow(editor.graph, rect.id).opacity).toBe(0.5)
+  })
+})
+
+describe('paused edits', () => {
+  test('refuses every edit, undo and redo, and leaves the document as it was', () => {
+    const { editor, rect } = setup()
+    editor.setOpacity(0.5)
+    const updateNode = ALL_TOOLS.find((tool) => tool.name === 'update_node')
+    if (!updateNode) throw new Error('update_node is missing')
+    editor.setEditsPaused(true)
+
+    for (const edit of [
+      () => editor.updateNodeWithUndo(rect.id, { name: 'Renamed' }),
+      () => editor.deleteSelected(),
+      () => editor.addPage('Second'),
+      () => editor.asHost(() => editor.setOpacity(1)),
+      () => editor.undoAction(),
+      () => editor.redoAction(),
+      () => editor.undo.undo(),
+      // Written straight to the graph, so refused before it starts.
+      () => editor.recordEdit({ label: 'Swap' }, () => editor.graph.deleteNode(rect.id)),
+      () =>
+        executeAtomicTool(editor, new FigmaAPI(editor.graph), updateNode, {
+          id: rect.id,
+          opacity: 1
+        })
+    ])
+      expect(edit).toThrow(EditsPausedError)
+
+    expect(getNodeOrThrow(editor.graph, rect.id)).toMatchObject({ name: 'Rect', opacity: 0.5 })
+    expect(editor.graph.getPages()).toHaveLength(1)
+  })
+
+  test('ends a path being drawn as the layer drawn so far, and keeps the pen', () => {
+    const { editor, pageId } = setup()
+    editor.setTool('PEN')
+    editor.penAddVertex(0, 0)
+    editor.penAddVertex(40, 0)
+    editor.setEditsPaused(true)
+
+    expect(editor.state.penState).toBeNull()
+    expect(editor.state.activeTool).toBe('PEN')
+    expect(editor.graph.getChildren(pageId).map(({ type }) => type)).toEqual([
+      'RECTANGLE',
+      'VECTOR'
+    ])
+  })
+
+  test('says nothing of who may edit: the tools and the tool in use stay', () => {
+    const { editor, rect } = setup()
+    editor.setTool('RECTANGLE')
+    editor.setEditsPaused(true)
+
+    expect(editor.state.activeTool).toBe('RECTANGLE')
+    expect(resolveEditorProfile(editor.state)).toMatchObject({
+      edits: true,
+      editsPaused: true,
+      tools: null,
+      layerEdits: 'none'
+    })
+    editor.clearSelection()
+    editor.select([rect.id])
+    expect([...editor.state.selectedIds]).toEqual([rect.id])
+  })
+
+  test('takes edits again once they resume, and a read-only document stays read-only', () => {
+    const { editor, rect } = setup()
+    editor.setEditsPaused(true)
+    editor.setEditsPaused(false)
+    editor.setOpacity(0.5)
+    expect(getNodeOrThrow(editor.graph, rect.id).opacity).toBe(0.5)
+
+    editor.setReadOnly(true)
+    editor.setEditsPaused(true)
+    editor.setEditsPaused(false)
+    expect(() => editor.setOpacity(1)).toThrow(ReadOnlyDocumentError)
   })
 })

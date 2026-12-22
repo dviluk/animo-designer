@@ -55,8 +55,36 @@ export async function startTestRelay() {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Expected a TCP address')
   const url = `ws://127.0.0.1:${address.port}${RELAY_PATH}`
+  /** Someone's tickets for a document's room, as `join` describes them, each one fresh. */
+  function tickets(
+    documentId: string,
+    name: string,
+    permission: DocumentPermission,
+    kind: 'guest' | 'user' = 'guest',
+    roomEpoch = 0
+  ) {
+    const principal =
+      kind === 'user'
+        ? {
+            kind,
+            userId: crypto.randomUUID(),
+            name,
+            email: `${name.toLowerCase().replaceAll(' ', '.')}@example.com`
+          }
+        : { kind, guestId: crypto.randomUUID(), name }
+    return () =>
+      signCollaborationTicket({
+        authSecret: AUTH_SECRET,
+        documentId,
+        principal,
+        permission,
+        roomEpoch,
+        relayURL: url
+      })
+  }
   return {
     url,
+    tickets,
     /** Each room the relay saved: its snapshot and the updates logged after it. */
     rooms,
     /** Tells a document's rooms its version history changed, as the server does. */
@@ -68,35 +96,8 @@ export async function startTestRelay() {
      * Joins a document's room with the given permission, as a guest or a signed-in user, at
      * `roomEpoch`: a restore moves the document to the next epoch's room.
      */
-    join(
-      documentId: string,
-      name: string,
-      permission: DocumentPermission,
-      kind: 'guest' | 'user' = 'guest',
-      roomEpoch = 0
-    ) {
-      const principal =
-        kind === 'user'
-          ? {
-              kind,
-              userId: crypto.randomUUID(),
-              name,
-              email: `${name.toLowerCase().replaceAll(' ', '.')}@example.com`
-            }
-          : { kind, guestId: crypto.randomUUID(), name }
-      return createCloudRelayJoin({
-        url,
-        ticket: async () =>
-          signCollaborationTicket({
-            authSecret: AUTH_SECRET,
-            documentId,
-            principal,
-            permission,
-            roomEpoch,
-            relayURL: url
-          })
-      })
-    },
+    join: (...person: Parameters<typeof tickets>) =>
+      createCloudRelayJoin({ url, ticket: tickets(...person) }),
     async close() {
       await attached.close()
       await new Promise<void>((resolve) => {

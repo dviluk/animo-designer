@@ -208,6 +208,7 @@ export const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   'requestRepaint',
   'runLayoutForNode',
   'setCanvasKit',
+  'setEditsPaused',
   'setNavigationPhase',
   'setHostRestrictions',
   'setReadOnly',

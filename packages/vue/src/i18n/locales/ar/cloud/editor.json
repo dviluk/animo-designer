@@ -183,6 +183,8 @@
   "statusNotLive": "لا يتم التعديل مباشرة",
   "statusNotLiveDetail": "أنهى الخادم الجلسة المباشرة لعلامة التبويب هذه، لذا لم تعد التعديلات تنتقل بينها وبين الآخرين. أعد الانضمام لرؤية أحدث نسخة.",
   "statusRejoin": "إعادة الانضمام",
+  "statusConnecting": "جارٍ الاتصال…",
+  "statusConnectingDetail": "جارٍ جلب أحدث نسخة من هذا الملف. يمكنك التعديل بمجرد وصولها.",
   "statusSavedTo": "تم الحفظ في {workspace}",
   "statusSavedAgo": "تم الحفظ {time}",
   "statusUpToDate": "محدّث",

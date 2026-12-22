@@ -1,5 +1,6 @@
 import type { AutomationTarget } from '@/app/automation/bridge/target'
 import { isAutomationUndoLabel } from '@/app/automation/execution/editor'
+import { untilEditsResume } from '@/app/editor/edit-pause'
 import { recentFiles } from '@/app/recent-files'
 import { readAutomationSettings, updateAutomationSettings } from '@/app/settings/automation'
 import { switchTab } from '@/app/tabs'
@@ -43,10 +44,12 @@ function stepHistory(target: AutomationTarget, direction: HistoryDirection) {
 }
 
 export async function handleUndo(target: AutomationTarget, _args: unknown): Promise<unknown> {
+  await untilEditsResume(target.store)
   return { ok: true, result: stepHistory(target, 'undo') }
 }
 
 export async function handleRedo(target: AutomationTarget, _args: unknown): Promise<unknown> {
+  await untilEditsResume(target.store)
   return { ok: true, result: stepHistory(target, 'redo') }
 }
 

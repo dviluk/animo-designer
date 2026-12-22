@@ -232,7 +232,7 @@ function restoredPluginData(states: FieldStates, side: Side): unknown {
 /**
  * The marks of edited fields a layer takes back on `side`: only the ones the edit set or cleared,
  * so the field someone else edited since stays marked. A save writes an unmarked field as the
- * file had it. A field that keeps part of someone else's change, by `isWhole`, stays marked too.
+ * file had it. A field that did not come back whole, by `isWhole`, stays marked too.
  */
 function restoredMarks(
   live: string[],
@@ -272,11 +272,16 @@ function restoreLayer(graph: SceneGraph, update: LayerUpdate, side: Side): void 
     const after = update.source?.after.editedFields
     if (before && after) {
       const recorded = update.fields?.[side] ?? {}
+      const unchanged = update.unchanged ?? {}
+      const isWhole = (field: string) =>
+        Object.hasOwn(unchanged, field)
+          ? isEqual(Reflect.get(node, field), Reflect.get(unchanged, field))
+          : isEqual(Reflect.get(changes, field), Reflect.get(recorded, field))
       changes.source.editedFields = restoredMarks(
         node.source.editedFields,
         { before, after },
         side,
-        (field) => isEqual(Reflect.get(changes, field), Reflect.get(recorded, field))
+        isWhole
       )
     }
   }

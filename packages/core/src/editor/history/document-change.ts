@@ -1,4 +1,4 @@
-import { isEqual, omit, pickBy } from 'es-toolkit'
+import { isEqual, omit, pick, pickBy, xor } from 'es-toolkit'
 
 import type {
   ColorProfile,
@@ -40,6 +40,12 @@ export interface LayerUpdate {
   fields: FieldChanges<SceneNode> | null
   source: FieldChanges<SourceMetadata> | null
   fig: FieldChanges<FigmaSourcePayload> | null
+  /**
+   * What the fields held whose mark as edited (`source.editedFields`) the edit set or cleared
+   * without changing them. A mark is taken back only while its field still holds that: a save
+   * writes an unmarked field as the file had it, so one someone else changed since keeps its mark.
+   */
+  unchanged?: Partial<SceneNode>
 }
 
 /**
@@ -122,14 +128,20 @@ const NESTED_FIELDS: ReadonlySet<keyof SceneNode> = new Set(['childIds', 'parent
 const SOURCE_PAYLOAD: ReadonlySet<keyof SourceMetadata> = new Set(['fig'])
 
 function diffLayer(id: string, previous: SceneNode, current: SceneNode): LayerUpdate | null {
-  const update: LayerUpdate = {
-    id,
-    fields: diffFields(id, previous, current, NESTED_FIELDS),
-    source: diffFields(id, previous.source, current.source, SOURCE_PAYLOAD),
-    fig: diffFields(id, previous.source.fig, current.source.fig)
-  }
-  return update.fields || update.source || update.fig ? update : null
+  const fields = diffFields(id, previous, current, NESTED_FIELDS)
+  const source = diffFields(id, previous.source, current.source, SOURCE_PAYLOAD)
+  const fig = diffFields(id, previous.source.fig, current.source.fig)
+  if (!fields && !source && !fig) return null
+  const marks = xor(previous.source.editedFields, current.source.editedFields)
+  const kept = marks.filter(
+    (field) => isOwnField(field) && !(fields && Object.hasOwn(fields.after, field))
+  ) as (keyof SceneNode)[]
+  if (kept.length === 0) return { id, fields, source, fig }
+  return { id, fields, source, fig, unchanged: structuredClone(pick(current, kept)) }
 }
+
+/** Whether a mark names a field a step records on the layer itself. */
+const isOwnField = (field: string) => !NESTED_FIELDS.has(field as keyof SceneNode)
 
 /**
  * `editedFields` marking plugin data edited as `live` does. The mark makes `.fig` export write

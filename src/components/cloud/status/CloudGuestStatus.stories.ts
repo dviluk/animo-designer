@@ -3,17 +3,17 @@ import preview from '#storybook/preview'
 import CloudGuestStatus from './CloudGuestStatus.vue'
 import { openStatusPopover, statusToolbarTemplate } from './examples/toolbar'
 
-type Args = { canEditSignedIn: boolean; atStorageLimit: boolean }
+type Args = { canEditSignedIn: boolean; atStorageLimit: boolean; connecting: boolean }
 
 const meta = preview.type<{ args: Args }>().meta({
   title: 'App/Cloud/Guest Status',
   tags: ['autodocs'],
-  args: { canEditSignedIn: true, atStorageLimit: false },
+  args: { canEditSignedIn: true, atStorageLimit: false, connecting: false },
   render: (args) => ({
     components: { CloudGuestStatus },
     setup: () => ({ args }),
     template: statusToolbarTemplate(
-      '<CloudGuestStatus :can-edit-signed-in="args.canEditSignedIn" :at-storage-limit="args.atStorageLimit" />',
+      '<CloudGuestStatus :can-edit-signed-in="args.canEditSignedIn" :at-storage-limit="args.atStorageLimit" :connecting="args.connecting" />',
       'h-60'
     )
   }),
@@ -28,3 +28,6 @@ export const ViewLink = meta.story({ args: { canEditSignedIn: false } })
 
 /** The document's owner holds their whole storage allowance, so nobody edits it for now. */
 export const StorageFull = meta.story({ args: { atStorageLimit: true } })
+
+/** Someone who may edit, while their edits wait for the document's room. */
+export const Connecting = meta.story({ args: { connecting: true } })

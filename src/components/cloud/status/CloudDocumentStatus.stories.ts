@@ -16,6 +16,7 @@ type Args = {
   savedAgo: string | null
   notLive: boolean
   canRejoin: boolean
+  connecting: boolean
 }
 
 const meta = preview.type<{ args: Args }>().meta({
@@ -28,13 +29,14 @@ const meta = preview.type<{ args: Args }>().meta({
     canManagePlan: false,
     savedAgo: 'just now',
     notLive: false,
-    canRejoin: false
+    canRejoin: false,
+    connecting: false
   },
   render: (args) => ({
     components: { CloudDocumentStatus, IconButton, IconSettings },
     setup: () => ({ args }),
     template: statusToolbarTemplate(
-      `<CloudDocumentStatus :state="args.state" :view-only="args.viewOnly" :at-storage-limit="args.atStorageLimit" :can-manage-plan="args.canManagePlan" :not-live="args.notLive" :can-rejoin="args.canRejoin" :saved-ago="args.savedAgo" workspace="Design team" host="cloud.openpencil.dev" />
+      `<CloudDocumentStatus :state="args.state" :view-only="args.viewOnly" :at-storage-limit="args.atStorageLimit" :can-manage-plan="args.canManagePlan" :not-live="args.notLive" :can-rejoin="args.canRejoin" :connecting="args.connecting" :saved-ago="args.savedAgo" workspace="Design team" host="cloud.openpencil.dev" />
           <IconButton label="Settings"><IconSettings class="size-3.5" /></IconButton>`,
       'h-80'
     )
@@ -43,6 +45,8 @@ const meta = preview.type<{ args: Args }>().meta({
 })
 
 export const Saved = meta.story()
+/** The tab's edits wait for its room, which has not said yet what the document holds. */
+export const Connecting = meta.story({ args: { connecting: true } })
 export const Saving = meta.story({ args: { state: 'uploading' } })
 export const Offline = meta.story({ args: { state: 'offline' } })
 export const NeedsAChoice = meta.story({ args: { state: 'conflict' } })

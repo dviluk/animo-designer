@@ -22,6 +22,7 @@ import {
   cloudRoomsRefused,
   rejoinRefusedRoom
 } from '@/app/cloud/rooms/live'
+import { cloudRoomsAwaited } from '@/app/cloud/rooms/wait'
 import { showCloudServerOnHome } from '@/app/cloud/servers/store'
 import { cloudConnection } from '@/app/cloud/sessions/connection'
 import { cloudShareOpen } from '@/app/cloud/sharing/dialog'
@@ -57,18 +58,22 @@ const billingURL = computed(() => {
   return target?.discovery.billing ? joinURL(target.server.url, CLOUD_ACCOUNT_PLAN_PATH) : null
 })
 const notLive = computed(() => cloudRoomsRefused.value.has(store))
+/** The room has kept the tab's edits waiting long enough to say why nothing can be edited. */
+const connecting = computed(() => cloudRoomsAwaited.value.has(store))
 /** A tab opened from a link without an account has no Cloud file of its own to report on. */
 const guestLink = computed(() => cloudGuestLinkTabs.value.get(store) ?? null)
 /** Rejoining shows the document as the server holds it, so it waits for this tab's edits. */
 const canRejoin = computed(() => state.value === 'synced' && !store.hasUnsavedChanges())
 /**
  * Saving and saved need nothing from the person, and the tab's dot already shows unsaved edits,
- * so the status shows only for what does: being offline, a failed save, a conflict, view only.
+ * so the status shows only for what does: being offline, a failed save, a conflict, view only,
+ * and edits that wait for the room.
  */
 const needsAttention = computed(
   () =>
     viewOnly.value ||
     notLive.value ||
+    connecting.value ||
     state.value === 'offline' ||
     state.value === 'error' ||
     state.value === 'trashed' ||
@@ -164,6 +169,7 @@ function retry() {
       :can-manage-plan="billingURL !== null"
       :not-live="notLive"
       :can-rejoin="canRejoin"
+      :connecting="connecting"
       @resolve="openConflict"
       @rejoin="rejoinRefusedRoom(store)"
       @share="cloudShareOpen = true"
@@ -185,11 +191,13 @@ function retry() {
       @later="resolving = false"
     />
   </template>
-  <!-- A link's copy has no Cloud file of its own; it reports a guest's view or a full owner. -->
+  <!-- A link's copy has no Cloud file of its own; it reports a guest's view, a full owner, or a
+    room still on its way. -->
   <CloudGuestStatus
-    v-else-if="guestLink || atStorageLimit"
+    v-else-if="guestLink || atStorageLimit || connecting"
     :can-edit-signed-in="guestLink?.canEditSignedIn ?? false"
     :at-storage-limit="atStorageLimit"
+    :connecting="connecting && !guestLink && !atStorageLimit"
     @sign-in="signInToEditCloudShare(store)"
   />
 </template>

@@ -79,6 +79,37 @@ describe('undo leaves what someone else changed since', () => {
     expect(marks()).toEqual(['name', 'width'])
   })
 
+  test('the mark of a field the edit wrote as it already was', () => {
+    const editor = open()
+    const { graph } = editor
+    const layer = graph.createNode('RECTANGLE', editor.state.currentPageId, { name: 'Card' })
+    layer.source.editedFields = []
+    editor.updateNodeWithUndo(layer.id, { name: 'Card new', opacity: 1 })
+    graph.runOutsideEdits(() => graph.updateNode(layer.id, { opacity: 0.5 }))
+    editor.undoAction()
+    const undone = expectDefined(graph.getNode(layer.id))
+    expect(undone).toMatchObject({ name: 'Card', opacity: 0.5 })
+    expect(undone.source.editedFields).toEqual(['opacity'])
+  })
+
+  test('the mark of a field a run of edits put back, only once someone else changed it', () => {
+    const editor = open()
+    const { graph } = editor
+    const layer = graph.createNode('RECTANGLE', editor.state.currentPageId, { width: 40 })
+    layer.source.editedFields = []
+    const drag = { label: 'Drag', coalesceKey: 'drag' }
+    editor.recordEdit(drag, () => graph.updateNode(layer.id, { width: 80, name: 'Dragged' }))
+    editor.recordEdit(drag, () => graph.updateNode(layer.id, { width: 40 }))
+    const marks = () => graph.getNode(layer.id)?.source.editedFields.toSorted()
+    editor.undoAction()
+    expect(marks()).toEqual([])
+    editor.redoAction()
+    expect(marks()).toEqual(['name', 'width'])
+    graph.runOutsideEdits(() => graph.updateNode(layer.id, { width: 240 }))
+    editor.undoAction()
+    expect(marks()).toEqual(['width'])
+  })
+
   test('the mark of a field that keeps a part someone else edited', () => {
     const editor = open()
     const { graph } = editor

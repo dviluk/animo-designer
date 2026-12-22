@@ -179,6 +179,8 @@
   "statusNotLive": "Não está editando ao vivo",
   "statusNotLiveDetail": "O servidor encerrou a sessão ao vivo desta aba, então as edições não passam mais entre ela e as outras pessoas. Entre novamente para ver a versão mais recente.",
   "statusRejoin": "Entrar novamente",
+  "statusConnecting": "Conectando…",
+  "statusConnectingDetail": "Buscando a versão mais recente deste arquivo. Você poderá editar assim que ela chegar.",
   "statusSavedTo": "Salvo em {workspace}",
   "statusSavedAgo": "Salvo {time}",
   "statusUpToDate": "Atualizado",
