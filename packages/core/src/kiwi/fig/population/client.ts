@@ -1,7 +1,7 @@
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { randomHex } from '@open-pencil/std/random'
 
-import { figArchive, releaseFigArchive } from '#core/kiwi/fig/session/archive/access'
+import { releaseFigArchive } from '#core/kiwi/fig/session/archive/access'
 import { archiveChanges, trackArchiveChanges } from '#core/kiwi/fig/session/archive/changes'
 import {
   registerReaderWorkerStop,
@@ -13,7 +13,6 @@ import type {
   FigSessionRequest,
   FigSessionResponse
 } from '#core/kiwi/fig/session/protocol'
-import { buildFigUnitFromFile, type FigUnitBuild } from '#core/kiwi/fig/units/build'
 
 import { applyFigPopulationDelta, type FigPopulationApplied } from './delta'
 import { trackFigGraphEdits } from './edits'
@@ -21,15 +20,7 @@ import { trackFigGraphEdits } from './edits'
 /** The responses this client acts on, taken from the session protocol itself. */
 type WorkerResult = Extract<
   FigSessionResponse,
-  {
-    type:
-      | 'population-result'
-      | 'population-chunk'
-      | 'population-error'
-      | 'population-progress'
-      | 'build-unit-result'
-      | 'build-unit-error'
-  }
+  { type: 'population-result' | 'population-chunk' | 'population-error' | 'population-progress' }
 >
 
 const MAX_FIG_POPULATION_WORKER_NODES = 200_000
@@ -139,20 +130,6 @@ export function stopFigReaderWorker(graph: SceneGraph): void {
   populationWorkers.delete(graph)
 }
 
-/**
- * Builds one unit of the file `graph` was opened from, never touching `graph`: in its reader
- * worker when it has one, and on this thread from the document's archive when it hasn't, as for a
- * document too large for the worker, or once the worker has stopped.
- */
-export async function buildFigUnit(graph: SceneGraph, key: string): Promise<FigUnitBuild> {
-  const built = await populationWorkers.get(graph)?.buildUnit(key)
-  if (built) return built
-  const archive = figArchive(graph)
-  if (!archive) throw new Error('The document has no archive to build its units from')
-  const bytes = await archive.original()
-  return buildFigUnitFromFile(bytes.slice().buffer, key)
-}
-
 export function releaseFigPopulationWorker(graph: SceneGraph): void {
   releaseReaderRecovery(graph)
   populationWorkers.get(graph)?.terminate()
@@ -173,11 +150,6 @@ export interface FigPopulationWorker {
    * worker: false when one needs a layer the user deleted, null when the worker cannot.
    */
   loadComponents: (componentIds: readonly string[], signal?: AbortSignal) => Promise<boolean | null>
-  /**
-   * Builds one unit of the file in the worker, from its bytes alone: null when the worker cannot,
-   * so the unit is built on this thread instead.
-   */
-  buildUnit: (key: string) => Promise<FigUnitBuild | null>
   /**
    * Stop loading pages through the worker. The worker itself keeps serving the document's
    * archive until the document closes, which releases it with the archive.
@@ -210,7 +182,6 @@ function createRetiredWorker(
       return Promise.resolve(null)
     },
     loadComponents: () => Promise.resolve(null),
-    buildUnit: () => Promise.resolve(null),
     // A worker that also serves the archive stops through the archive, which carries on without it.
     stop: () => (stopWorker ? stopWorker() : terminate()),
     terminate
@@ -251,14 +222,11 @@ export function createPopulationWorkerClient(
       pieces: SceneNode[]
     }
   >()
-  /** Units asked of the worker, by request id. */
-  const builds = new Map<string, (unit: FigUnitBuild | null) => void>()
   let stale = false
   let disposed = false
   /**
    * Answer every load in flight with null, so its page loads on the main thread instead, from the
-   * start: none of its pieces reached the graph, so nothing is taken back. A unit asked for is
-   * built on this thread instead.
+   * start: none of its pieces reached the graph, so nothing is taken back.
    */
   const settlePending = () => {
     for (const request of pending.values()) {
@@ -268,8 +236,6 @@ export function createPopulationWorkerClient(
       request.resolve(null)
     }
     pending.clear()
-    for (const resolve of builds.values()) resolve(null)
-    builds.clear()
   }
   const post = (message: FigSessionRequest) => {
     if (port) port.postMessage(message)
@@ -308,12 +274,6 @@ export function createPopulationWorkerClient(
   }
   const watchForStall = () => setTimeout(() => fail(), FIG_POPULATION_WORKER_STALL_MS)
   const receive = (result: WorkerResult) => {
-    if (result.type === 'build-unit-result' || result.type === 'build-unit-error') {
-      const resolve = builds.get(result.requestId)
-      builds.delete(result.requestId)
-      // A build the worker could not make is made on this thread, which reports its error.
-      return resolve?.(result.type === 'build-unit-result' ? result.unit : null)
-    }
     if (result.type === 'population-error') return fail(true, false)
     if (result.type === 'population-chunk') {
       const request = pending.get(result.requestId)
@@ -451,14 +411,6 @@ export function createPopulationWorkerClient(
         }),
         signal
       ),
-    buildUnit(key) {
-      if (stale) return Promise.resolve(null)
-      const requestId = randomHex()
-      return new Promise((resolve) => {
-        builds.set(requestId, resolve)
-        post({ type: 'build-unit', requestId, key })
-      })
-    },
     stop() {
       if (disposed) return
       disposed = true

@@ -26,8 +26,8 @@ import { changedIds, writeChanges, type YRecords } from '../records'
 import { readRoot, type YMeta } from '../shared-tree/fields'
 
 const { comments } = OPEN_PENCIL_PLUGIN_DATA
-export const COLOR_SPACE_KEY = 'colorSpace'
-export const KIND_KEY = 'documentKind'
+const COLOR_SPACE_KEY = 'colorSpace'
+const KIND_KEY = 'documentKind'
 /** A thread's replies are a map of their own by id, so replies written at once all stay. */
 const BY_REPLY = new Set(['replies'])
 
@@ -94,8 +94,8 @@ function byCreatedAt(first: CommentReply, second: CommentReply): number {
   return compareCodeUnits(first.createdAt, second.createdAt)
 }
 
-/** The document node's plugin data but its comments, by plugin and key, as the room keeps it. */
-export function documentEntries(pluginData: readonly PluginDataEntry[]): Map<string, EntryRecord> {
+/** The document node's plugin data split as the room keeps it. */
+function documentNodeData(pluginData: readonly PluginDataEntry[]): DocumentNodeData {
   const entries = new Map<string, EntryRecord>()
   for (const entry of pluginData) {
     if (isPluginDataEntry(entry, comments)) continue
@@ -104,16 +104,8 @@ export function documentEntries(pluginData: readonly PluginDataEntry[]): Map<str
     record.values.push(entry.value)
     entries.set(id, record)
   }
-  return entries
-}
-
-/** The document node's plugin data split as the room keeps it. */
-function documentNodeData(pluginData: readonly PluginDataEntry[]): DocumentNodeData {
   const threads = readPluginData(pluginData, comments) ?? []
-  return {
-    entries: documentEntries(pluginData),
-    threads: new Map(threads.map((thread) => [thread.id, threadRecord(thread)]))
-  }
+  return { entries, threads: new Map(threads.map((thread) => [thread.id, threadRecord(thread)])) }
 }
 
 /** What the document holds that the room shares outside its layers. */

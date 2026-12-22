@@ -90,12 +90,3 @@ export function claimDerivedLayerId(
   console.error(message)
   throw new LayerIdCollisionError(message)
 }
-
-/**
- * A Yjs client id taken from `bytes`: above 2^32, which no random client id reaches, and below
- * 2^53, so two windows that write the same bytes write them as one client.
- */
-export function derivedClientId(bytes: Uint8Array): number {
-  const words = digestWords(bytes)
-  return 2 ** 32 + (words.getUint32(0) % 2 ** 20) * 2 ** 32 + words.getUint32(4)
-}

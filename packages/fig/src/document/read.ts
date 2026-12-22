@@ -91,9 +91,7 @@ export const RECORD_HEADER_FIELDS = [
   // A variant's copies of its set's properties are read for every variant a page links, which
   // would otherwise keep each variant's whole record decoded for the session.
   'componentPropDefs',
-  'variantPropSpecs',
-  // A slot's content frame is no layer of its own, so the file's units leave it out.
-  'isSlotContent'
+  'variantPropSpecs'
 ] as const
 
 /** Parse into exclusively owned records; callers never receive the mutable source index. */
@@ -503,16 +501,6 @@ function createScopedReader(
     },
     /** Instances a component loop repair left out, which never became layers. */
     droppedRecords: shared.droppedRecords,
-    /**
-     * Whether no load makes a layer of the record, as of an instance a component loop repair
-     * leaves out. One that could reach a loop has the repair run first, which tells `report` of
-     * each instance it leaves out, as a page load's repair does.
-     */
-    leftOut(id: string, report?: (instanceId: string) => void): boolean {
-      const loops = shared.componentLoops
-      loops.ensure(id, report)
-      return loops.dropped().has(id)
-    },
     recordHeader(id: string): NodeChange | undefined {
       return index.sources.get(id)
     },

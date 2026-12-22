@@ -1,6 +1,5 @@
 import { uniq } from 'es-toolkit'
 
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
 import type { MaterializedComponentOccurrence } from '../instance-overrides/source-children'
@@ -21,7 +20,6 @@ import {
   type DocumentAssemblyOptions
 } from './materialize'
 import { createArchiveDocumentReader, type createDocumentReader } from './read'
-import { fileUnits, savedPlacements, type FileUnits, type SavedPlacement } from './units'
 
 export interface FigSessionCheckpoint {
   /** Continuation of the import's counter ids, including ids consumed then deleted. */
@@ -139,10 +137,6 @@ export function createFigDocumentSession(
   const loaded = new Set<string>(resume?.checkpoint.loadedPageIds)
   const edits = watchGraphEdits(state.graph, resume !== undefined)
   let recordInfo: FigArchiveRecordInfo | undefined
-  let units: FileUnits | undefined
-  let placements: ((sourceId: string) => SavedPlacement) | undefined
-  /** The document record's GUID, or null when the file has none. */
-  let documentId: string | null | undefined
   const savedVariants = createSavedVariants({
     sets: () => archive.reader.componentSetVariants,
     layerOf: () => state.sources,
@@ -230,35 +224,6 @@ export function createFigDocumentSession(
     },
     layerOf(sourceId: string): string | undefined {
       return state.sources.get(sourceId)
-    },
-    /** Which unit each stored layer of the file is in, and the units each unit hangs from. */
-    units(): FileUnits {
-      // A loop repair the units run first reports what it leaves out, as a page load's would.
-      units ??= fileUnits(archive.reader, (instanceId) =>
-        sessionOptions.onCyclicComponent?.({ instanceId })
-      )
-      return units
-    },
-    /**
-     * Where the file puts a stored layer, whatever this session has loaded or changed since, in
-     * this session's layer ids: the root's own for the document record, and for any other record
-     * the id its layer was built under.
-     */
-    savedPlacement(sourceId: string): SavedPlacement & { layerId: string } {
-      placements ??= savedPlacements(archive.reader)
-      if (documentId === undefined) {
-        const document = archive.reader.documentRecord?.guid
-        documentId = document ? guidToString(document) : null
-      }
-      const layerIdOf = (id: string): string =>
-        id === documentId ? state.graph.rootId : (state.sources.get(id) ?? id)
-      const placement = placements(sourceId)
-      return {
-        layerId: layerIdOf(sourceId),
-        parentId: placement.parentId === null ? null : layerIdOf(placement.parentId),
-        index: placement.index,
-        pageId: placement.pageId === null ? null : layerIdOf(placement.pageId)
-      }
     },
     /**
      * Build components the pages left out, such as variants no instance uses, with what they

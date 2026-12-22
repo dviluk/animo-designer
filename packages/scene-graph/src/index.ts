@@ -4,7 +4,6 @@ export {
   claimDerivedLayerId,
   DERIVED_SESSION_MIN,
   deriveLayerId,
-  derivedClientId,
   generateId,
   LayerIdCollisionError,
   setIdSession
