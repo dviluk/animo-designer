@@ -188,6 +188,7 @@ async function joinShareRoom(
           // The old session ends before the next ticket is asked for, and the tab takes no
           // edits until the new room says what it may do and holds.
           const next = awaitRoom(store)
+          next.startClock()
           leaveCloudRoom(store)
           void joinShareRoom(store, link, client, input, next)
         },
@@ -206,7 +207,5 @@ async function joinShareRoom(
     }),
     wait
   })
-  // After a restore the clock starts here: until the ticket came the tab's access was unknown.
-  wait.startClock()
   stopWithTab(store, room)
 }

@@ -1,7 +1,6 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 
-import { cloudChecksum } from '@open-pencil/cloud/client'
 import type { CollaborationTicket } from '@open-pencil/cloud/contract'
 import * as figModule from '@open-pencil/core/io/formats/fig'
 import { createDeferred } from '@open-pencil/std/async'
@@ -18,6 +17,7 @@ import {
 import { cloudDiscoveryFixture } from '#tests/helpers/cloud/discovery'
 import { cleanups, runCleanups, startRelay, until } from '#tests/helpers/collab/cloud'
 import { settle, topLayer } from '#tests/helpers/collab/component-tabs'
+import { storedRevision } from '#tests/helpers/collab/open-tab'
 import { adaEdits, storedDesign } from '#tests/helpers/collab/two-pages'
 
 useAutomationHandlerGlobals()
@@ -31,8 +31,6 @@ async function serveLink(
   file: Uint8Array,
   ticket: () => Promise<CollaborationTicket>
 ) {
-  const now = new Date().toISOString()
-  const revisionId = crypto.randomUUID()
   const shared = {
     resolution: {
       documentId,
@@ -41,23 +39,7 @@ async function serveLink(
       principal: { kind: 'guest', guestId: 'grace', name: 'Grace' },
       roomEpoch: 0
     },
-    document: {
-      document: {
-        id: documentId,
-        workspaceId: crypto.randomUUID(),
-        name: 'Design',
-        currentRevisionId: revisionId,
-        version: 1,
-        createdAt: now,
-        updatedAt: now
-      },
-      revisionId,
-      byteSize: file.byteLength,
-      checksum: await cloudChecksum(file),
-      contentType: 'application/octet-stream',
-      download: { url: `${ORIGIN}/file`, method: 'GET', headers: {}, expiresAt: now },
-      images: []
-    }
+    document: await storedRevision(documentId, file, `${ORIGIN}/file`)
   }
   const requests = spyOn(globalThis, 'fetch').mockImplementation(
     fetchStub(async (input) => {
@@ -84,11 +66,17 @@ beforeEach(() => {
 })
 afterEach(runCleanups)
 
-test('a design opened by link takes no edits until its room answers, and none after a restore', async () => {
+/**
+ * Grace's tab of a design she opened by its link. Each restore moves the design to a room of its
+ * own, where the card is a pixel wider than in the one before.
+ */
+async function graceFollowsLink(restores: number) {
   const documentId = crypto.randomUUID()
   const file = await storedDesign()
-  const relays = [await startRelay(), await startRelay()]
-  for (const [epoch, relay] of relays.entries()) {
+  const relays: Awaited<ReturnType<typeof startRelay>>[] = []
+  for (let epoch = 0; epoch <= restores; epoch++) {
+    const relay = await startRelay()
+    relays.push(relay)
     await adaEdits(
       relay,
       documentId,
@@ -103,8 +91,8 @@ test('a design opened by link takes no edits until its room answers, and none af
   await serveLink(documentId, file, async () => {
     asked++
     const ticket = await relays[epoch].tickets(documentId, 'Grace', 'edit', 'guest', epoch)()
-    // The room's own transport learns of the restore at once; a join waits.
-    if (epoch === 0 || asked > 2) await held.promise
+    // The room's own transport learns of a restore at once; a join waits.
+    if (asked % 2 === 1) await held.promise
     return ticket
   })
   createHomeTab()
@@ -120,26 +108,49 @@ test('a design opened by link takes no edits until its room answers, and none af
   cleanups.push(() => closeTab(tab.id, 'discard'))
   const { store } = tab
   const card = topLayer(store.graph, 'Cover', 'Card').id
-  const rename = (name: string) => store.updateNodeWithUndo(card, { name })
   const shown = () => getNodeOrThrow(store.graph, card)
-  expect(() => rename('Lost')).toThrow(PAUSED)
+  return {
+    rename: (name: string) => store.updateNodeWithUndo(card, { name }),
+    shown,
+    /** Lets the room Grace waits for answer. */
+    async answer() {
+      held.resolve(undefined)
+      await opened
+      await until(() => shown().width === 240 + epoch)
+      await settle()
+    },
+    /** Restores the design, and waits until Grace's tab asks for the next room's ticket. */
+    async restore() {
+      held = createDeferred<undefined>()
+      epoch++
+      await relays[epoch - 1].close()
+      await until(() => asked === 1 + 2 * epoch)
+    }
+  }
+}
 
-  held.resolve(undefined)
-  await opened
-  await until(() => shown().width === 240)
-  await settle()
+test('a design opened by link takes no edits until its room answers, and none after a restore', async () => {
+  const { rename, shown, answer, restore } = await graceFollowsLink(1)
+  expect(() => rename('Lost')).toThrow(PAUSED)
+  await answer()
   rename('Mine')
   expect(shown().name).toBe('Mine')
 
-  held = createDeferred<undefined>()
-  epoch = 1
-  await relays[0].close()
-  await until(() => asked === 3)
+  await restore()
   expect(() => rename('Lost')).toThrow(PAUSED)
-
-  held.resolve(undefined)
-  await until(() => shown().width === 241)
-  await settle()
+  await answer()
   rename('Theirs')
   expect(shown().name).toBe('Theirs')
+})
+
+test('each restore of a design opened by link leaves behind what was edited before it', async () => {
+  const { rename, shown, answer, restore } = await graceFollowsLink(2)
+  await answer()
+  for (const width of [241, 242]) {
+    rename(`Before the restore to ${width}`)
+    await settle()
+    await restore()
+    await answer()
+    expect(shown()).toMatchObject({ name: 'Card', width })
+  }
 })

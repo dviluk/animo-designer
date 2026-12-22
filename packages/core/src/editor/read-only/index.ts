@@ -202,12 +202,21 @@ export function createReadOnlyActions(
    */
   let fixedAt: Record<HistoryStep, UndoEntry | undefined> | null = null
   /**
+   * Has the canvas take back a drag in progress, as Escape does, while it still may: once edits
+   * are refused, so is what puts a layer back.
+   */
+  const takeBackGesture = () => ctx.emitEditorEvent('gesture:cancelled')
+
+  /**
    * Opens the document read-only or editable again. Going read-only ends what is being edited and
    * drops a tool that would edit, as Figma does on opening version history.
    */
   function setReadOnly(readOnly: boolean): void {
     if (ctx.state.hostRestrictions.readOnly === readOnly) return
-    if (readOnly) endEdits()
+    if (readOnly) {
+      takeBackGesture()
+      endEdits()
+    }
     ctx.state.hostRestrictions = { ...ctx.state.hostRestrictions, readOnly }
     ctx.setActiveTool(offeredTool(ctx.state, ctx.state.activeTool))
     ctx.emitEditorEvent('document:read-only-changed', readOnly)
@@ -222,6 +231,7 @@ export function createReadOnlyActions(
     if (ctx.state.hostRestrictions.editsPaused === editsPaused) return
     if (editsPaused) {
       const tool = ctx.state.activeTool
+      takeBackGesture()
       // Picking Move keeps a pen path as the layer drawn so far, which ending edits would drop.
       pickTool('SELECT')
       endEdits()

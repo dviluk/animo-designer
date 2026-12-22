@@ -7,7 +7,8 @@ import { slideSettings } from '@open-pencil/scene-graph/slides'
 import { useMessages } from '@open-pencil/vue/i18n'
 import { useSceneComputed } from '@open-pencil/vue/internal/scene-computed'
 
-import { useEditorStore } from '@/app/editor/active-store'
+import { ownEditorStore, useEditorStore } from '@/app/editor/active-store'
+import { saveWhenEditable } from '@/app/editor/edit-pause'
 import slideNotesTheme from '@/theme/slides/notes'
 
 /**
@@ -41,7 +42,10 @@ watch(saved, (notes) => {
 
 function commit(id: string | null) {
   typing.value = false
-  if (id) store.setSlideNotes(id, draft.value)
+  if (!id) return
+  const notes = draft.value
+  const document = ownEditorStore(store)
+  saveWhenEditable(document, () => document.setSlideNotes(id, notes))
 }
 // Moving to another slide while typing keeps what was typed on the slide it was typed for.
 watch(slideId, (_, previous) => {

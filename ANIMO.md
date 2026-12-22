@@ -434,12 +434,19 @@ secrets.
   - **The wait.** From before the window asks for the room's ticket until the room has said what it holds, the design
     takes no edits: at an open, after a restore, at a change of account and on a shared link. Looking, moving around and
     selecting go on, and the tools and panels stay as an editor's. After one second the status beside the design's name
-    says "Connecting…". A new design the server doesn't have yet stays open for editing.
-  - **An agent's edit waits** for the room and then runs; it is never refused for this. So does an agent's undo.
+    says "Connecting…". A new design the server doesn't have yet stays open for editing. A drag under way as the wait
+    begins is taken back, as Escape does.
+  - **While there is no room to ask for,** as when nobody is signed in or the server can't be reached or is still being
+    checked, the design stays open for editing, and what is edited is recorded as below. The wait comes once the server
+    can be asked.
+  - **An agent's edit waits** for the room and then runs; it is never refused for this. So does an agent's undo, unless
+    the agent gives it up. Publishing a library waits too, and slide notes left in the wait are saved after it.
   - **A room that takes ten seconds** leaves the design open for editing, or twenty once its relay has greeted the
     window: the relay greets before it loads the room, which takes it seven to eleven seconds for the largest design.
     When the relay leaves again, the ten seconds count, from the start of the join. The clock counts at most one second
-    for each time the window was too busy to hear the room, so a large design still being laid out doesn't use it up.
+    for each time the window was too busy to hear the room, so a large design still being laid out doesn't use it up; in
+    a tab nobody sees, which ticks as seldom as once a minute, it counts all of the time. After a restore the time
+    counts from when the restored version is in, whether or not anyone looks at the tab.
   - **What is edited from then on is recorded.** When the room arrives, those edits come off, the room's copy takes the
     file's place, and they go back on top, each writing only the fields and the places it changed. A layer drawn here is
     sent whole; when what it was drawn in is gone, it moves to its page, or to the first page left.
@@ -454,7 +461,8 @@ secrets.
     A save writes an unmarked field as the file had it, so undoing a rename made the save drop a width someone else had
     set since.
   - The read-only guard lets `isPagePending` through, as the read it is.
-- **The limits, only once editing has opened without an answer** (after ten seconds, or twenty with the relay there):
+- **The limits, only for what is edited before the room has answered:** once the wait's time is over, after a ticket
+  that failed, and while there is no room to ask for:
   - A component edited then overwrites what someone overrode in its instances meanwhile.
   - Undoing a deletion made then brings back the file's copy of the layer, without what others changed on it.
   - A page moved then goes back to where the room has it, and a page added first ends up last.
@@ -468,8 +476,14 @@ secrets.
   - An instance on a page shown before the room answered can show a component as the file had it, though the room holds
     a newer copy, until the component changes again; a save has it right. Refreshing it at the join (`syncInstance`)
     gave a resized instance the wrong sizes, which the room would then hold.
-  - An agent's edit under way when a version is restored fails, since its document is replaced.
-  - HTML/CSS still open in the code panel when the account changes is dropped, as its commit is refused in the wait.
+  - An agent's edit that is under way or waiting when a version is restored fails, and says that the document was
+    replaced: what the agent read is gone.
+  - What is typed in a panel field other than the slide notes, and left during the wait, is refused. HTML/CSS still open
+    in the code panel when the account changes is dropped the same way.
+  - A picture, icon, SVG, Mermaid diagram or Figma paste begun before the wait can still land during it. It is recorded,
+    and goes on top of the room's copy whole.
+  - A restore pauses the design until its version is in or its request fails. A request the server never answers has no
+    time limit of its own; a download stops once nothing arrives for twenty seconds.
   - A window left on an older version also sends the pages it had open that the room lacks, as it already did for a page
     it shows after joining. A window can't tell that it is older when it joins: its ticket names no version, and the
     window doesn't keep which one it read. Reading the newer version before joining would close it (the tenth change's
@@ -479,9 +493,11 @@ secrets.
   (`heldBackLoads`), and leaves the rest. If upstream fixes them, take theirs and drop this change.
 - **The files:**
   - the pause: `packages/core/src/editor/read-only/` (`setEditsPaused`, `EditsPausedError`), `views/profile.ts` and
-    `views/types.ts` (`editsPaused`), `src/app/editor/edit-pause.ts` (new), `src/app/automation/execution/lock.ts`,
-    `src/app/automation/bridge/app-handlers.ts`, `packages/vue/src/canvas/tools/input.ts`, `SlidesPanel.vue`,
-    `CodePanel.vue` and `renameDocument` (`src/app/document/io/source/actions.ts`);
+    `views/types.ts` (`editsPaused`), `src/app/editor/edit-pause.ts` (new), `lock.ts` and `editor.ts` in
+    `src/app/automation/execution/`, `src/app/automation/bridge/app-handlers.ts`, `src/app/ai/tools/runner.ts`,
+    `packages/vue/src/canvas/tools/input.ts`, `SlidesPanel.vue`, `SlideNotes.vue`, `CodePanel.vue`,
+    `PublishLibraryDialog.vue`, `src/app/libraries/publish/document.ts` and `renameDocument`
+    (`src/app/document/io/source/actions.ts`);
   - the wait: `src/app/cloud/rooms/wait.ts` (new), `rooms/live.ts`, `sharing/link.ts`, and its status in
     `src/components/cloud/status/`, with two words in every language (`cloud/editor`);
   - the held edits: `packages/core/src/editor/history/held-edits.ts` (new), `document-change.ts`, `merge.ts` and
@@ -492,10 +508,11 @@ secrets.
     `file-pages.ts` beside it, and `isPagePending` in `packages/core/src/editor/read-only/actions.ts`.
 - **The tests:** `tests/integration/collab/cloud/waiting.test.ts`, `share-link.test.ts`, `held-edits.test.ts`,
   `shown-pages.test.ts` and `viewer.test.ts`, with `tests/helpers/collab/two-pages.ts` and `open-tab.ts`;
-  `tests/app/cloud/rooms/wait.test.ts`, `tests/app/automation/execution/lock.test.ts` and
-  `tests/app/collab/held-edits.test.ts`; and cases in `packages/core/tests/editor/read-only.test.ts` and
-  `history/concurrent.test.ts`, `packages/scene-graph/tests/undo/open-edit.test.ts` and
-  `packages/vue/tests/canvas/tools/input.test.ts`.
+  `tests/app/cloud/rooms/wait.test.ts`, `tests/app/automation/execution/lock.test.ts`,
+  `tests/app/editor/edit-pause.test.ts` and `tests/app/collab/held-edits.test.ts`; and cases in
+  `packages/core/tests/editor/read-only.test.ts` and `history/concurrent.test.ts`,
+  `packages/scene-graph/tests/undo/open-edit.test.ts`, `packages/vue/tests/canvas/pause.test.ts` and
+  `tools/input.test.ts`, `tests/app/ai/tools/runner.test.ts` and `tests/app/libraries/publish/document.test.ts`.
 
 ## What still reaches outside
 

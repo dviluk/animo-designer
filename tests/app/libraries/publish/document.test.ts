@@ -18,6 +18,7 @@ import {
   useActiveEditorStoreRef,
   useEditorStore
 } from '@/app/editor/active-store'
+import { pauseEdits } from '@/app/editor/edit-pause'
 import { createEditorStore } from '@/app/editor/session'
 import type { StorageAdapter } from '@/app/integrations/storage/types'
 import * as bucketPlaces from '@/app/libraries/places/bucket'
@@ -57,6 +58,18 @@ function libraryDocument() {
 const everything = { libraryId: 'kit', name: 'Kit', selectedAssetKeys: new Set(['button']) }
 
 describe('publishing a library file', () => {
+  test('waits until the document takes edits', async () => {
+    const editor = libraryDocument()
+    const resume = pauseEdits(editor)
+    const published = publishDocumentLibrary(editor, null, everything)
+    await settle()
+    expect(readSourceLibraryPublication(editor.graph)).toBeNull()
+
+    resume()
+    const { manifest } = await published
+    expect(readSourceLibraryPublication(editor.graph)?.revisionId).toBe(manifest.revisionId)
+  })
+
   test('offers every asset anew in a file that published before files kept their versions', async () => {
     const editor = libraryDocument()
     writeSourceLibraryPublication(editor.graph, {

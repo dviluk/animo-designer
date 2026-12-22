@@ -43,14 +43,31 @@ function stepHistory(target: AutomationTarget, direction: HistoryDirection) {
   return { applied: true, label }
 }
 
-export async function handleUndo(target: AutomationTarget, _args: unknown): Promise<unknown> {
-  await untilEditsResume(target.store)
-  return { ok: true, result: stepHistory(target, 'undo') }
+/** Steps once the document takes edits; a call cancelled by then steps nothing. */
+async function stepWhenEditable(
+  target: AutomationTarget,
+  direction: HistoryDirection,
+  signal?: AbortSignal
+) {
+  await untilEditsResume(target.store, signal)
+  signal?.throwIfAborted()
+  return { ok: true, result: stepHistory(target, direction) }
 }
 
-export async function handleRedo(target: AutomationTarget, _args: unknown): Promise<unknown> {
-  await untilEditsResume(target.store)
-  return { ok: true, result: stepHistory(target, 'redo') }
+export function handleUndo(
+  target: AutomationTarget,
+  _args: unknown,
+  signal?: AbortSignal
+): Promise<unknown> {
+  return stepWhenEditable(target, 'undo', signal)
+}
+
+export function handleRedo(
+  target: AutomationTarget,
+  _args: unknown,
+  signal?: AbortSignal
+): Promise<unknown> {
+  return stepWhenEditable(target, 'redo', signal)
 }
 
 export function handleGetSettings(): unknown {

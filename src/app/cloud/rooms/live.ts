@@ -396,20 +396,11 @@ export function stopWithTab(store: EditorStore, room: LiveRoom): void {
   liveRooms.set(store, { room, stopWatching })
 }
 
-/** A tab's stored document and the server to join its room on, unless the tab joins none now. */
-function joinableDocument(store: EditorStore) {
+/** A tab's stored Cloud document while the tab is in no room, joins none, and was refused none. */
+function roomlessDocument(store: EditorStore) {
   const binding = store.getStorageBinding()
-  if (
-    !binding ||
-    !isCloudBinding(binding) ||
-    roomForStore(store) ||
-    starting.has(store) ||
-    cloudRoomsRefused.value.has(store)
-  ) {
-    return null
-  }
-  const target = cloudShareTarget(binding)
-  return target?.discovery.capabilities.collaboration ? { binding, target } : null
+  const settled = roomForStore(store) || starting.has(store) || cloudRoomsRefused.value.has(store)
+  return binding && isCloudBinding(binding) && !settled ? binding : null
 }
 
 /**
@@ -417,16 +408,18 @@ function joinableDocument(store: EditorStore) {
  * everyone in the room as they happen; an empty room takes this tab's document once the relay
  * has answered; a viewer's tab is read-only. The tab's edits wait from before the ticket is asked
  * for until the room says what it holds, once for each document the tab shows: a later try to
- * join, as when the server is back, leaves someone at work alone. `begun` is a wait the caller
- * began already, which this ends.
+ * join, as after a ticket that failed, leaves someone at work alone. While the server can't be
+ * asked, edits go on and are held for the room. `begun` is a wait the caller began already, which
+ * this ends.
  */
 export async function startCloudRoom(store: EditorStore, begun?: RoomWait): Promise<void> {
-  const joinable = joinableDocument(store)
-  if (!joinable) {
-    begun?.end()
+  const binding = roomlessDocument(store)
+  const target = binding && cloudShareTarget(binding)
+  if (!binding || !target?.discovery.capabilities.collaboration) {
+    begun?.endOutOfReach()
+    if (binding && !target) beginHoldingEdits(store)
     return
   }
-  const { binding, target } = joinable
   starting.add(store)
   beginHoldingEdits(store)
   let wait = begun
@@ -513,9 +506,9 @@ export function leaveCloudRoom(store: EditorStore): void {
  */
 async function rejoinCloudRoom(store: EditorStore): Promise<void> {
   if (restarting.has(store)) return
-  restarting.add(store)
   // Before leaving, so what is being edited ends in the room it was begun in.
   const wait = awaitRoom(store)
+  restarting.add(store)
   try {
     leaveCloudRoom(store)
     await startCloudRoom(store, wait)
@@ -556,8 +549,11 @@ function accountChanged(store: EditorStore): boolean {
 export async function restartCloudRoom(store: EditorStore): Promise<void> {
   const binding = store.getStorageBinding()
   if (!binding || restarting.has(store)) return
-  restarting.add(store)
   const wait = awaitRoom(store)
+  restarting.add(store)
+  // From when the restored document is in: showing it waits for a canvas, and a tab nobody looks
+  // at may have none for long, while agents wait to edit.
+  const stopListening = store.onEditorEvent('graph:replaced', () => wait.startClock())
   try {
     leaveCloudRoom(store)
     // The tab shows what it downloaded: another tab of the document may still write the local copy.
@@ -569,6 +565,7 @@ export async function restartCloudRoom(store: EditorStore): Promise<void> {
     wait.end()
     throw error
   } finally {
+    stopListening()
     restarting.delete(store)
   }
 }

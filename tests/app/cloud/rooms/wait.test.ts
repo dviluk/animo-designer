@@ -82,6 +82,17 @@ test('a window too busy to hear the room uses up one second of its time, not all
   expect(areEditsPaused(store)).toBe(false)
 })
 
+test('a tab nobody sees, which ticks once a minute, gives the room no longer', async () => {
+  Object.assign(globalThis, { document: { visibilityState: 'hidden' } })
+  try {
+    awaitRoom(store).startClock()
+    await tick(60 * SECOND_MS)
+    expect(areEditsPaused(store)).toBe(false)
+  } finally {
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+})
+
 test('before its clock starts it waits as long as it takes, and says so', async () => {
   const wait = awaitRoom(store, { answerMs: 2 * SECOND_MS })
   for (let second = 0; second < 4; second++) await tick(SECOND_MS)
@@ -105,6 +116,11 @@ test('waits that overlap end with the last one, and wake what waits for edits', 
   second.end()
   await waiting
   expect(areEditsPaused(store)).toBe(false)
+})
+
+test('a tab whose server can’t be asked for a room waits again once it can', () => {
+  awaitRoom(store).endOutOfReach()
+  expect([areEditsPaused(store), hasAwaitedRoom(store)]).toEqual([false, false])
 })
 
 test('a tab has waited for the document it shows, not for one that takes its place', () => {

@@ -9,6 +9,9 @@ import { acquireDocumentEdit } from './lock'
 
 /** Why an agent edit fails when the document it was given is no longer the open one. */
 export const DOCUMENT_REPLACED = 'The document was replaced while the edit ran'
+/** For an edit that had not begun, whose agent knows only the document that is gone. */
+export const DOCUMENT_REPLACED_FIRST =
+  'The document was replaced before the edit ran. Read it again, then make the edit.'
 
 /** Undo steps made through the automation bridge (MCP, CLI) start with this label. */
 export const AUTOMATION_UNDO_LABEL = 'Agent'

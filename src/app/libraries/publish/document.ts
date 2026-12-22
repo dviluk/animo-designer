@@ -23,6 +23,7 @@ import {
 } from '@open-pencil/scene-graph/plugin-data'
 
 import { ownEditorStore } from '@/app/editor/active-store'
+import { untilEditsResume } from '@/app/editor/edit-pause'
 import type { EditorStore } from '@/app/editor/session'
 import type { LibraryPublicationState } from '@/app/libraries/catalog/cloud'
 import {
@@ -225,6 +226,8 @@ export async function publishDocumentLibrary(
 ): Promise<ComponentLibraryRevision> {
   // The document itself, which the publication stays with though another tab comes to the front.
   const editor = ownEditorStore(asked)
+  // Publishing writes into the document, and offers what it holds: not before its room answered.
+  await untilEditsResume(editor)
   const publication = await publicationInput(editor, target, input)
   const revision = target
     ? await target.publishRevision(publication)

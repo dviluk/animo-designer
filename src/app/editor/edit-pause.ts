@@ -14,9 +14,8 @@ export function pauseEdits(store: EditorStore): () => void {
   const pause = pauses.get(store) ?? { holders: 0, resumed: createDeferred<undefined>() }
   pause.holders++
   pauses.set(store, pause)
-  store.setEditsPaused(true)
   let held = true
-  return () => {
+  function resume() {
     if (!held) return
     held = false
     pause.holders--
@@ -25,6 +24,14 @@ export function pauseEdits(store: EditorStore): () => void {
     store.setEditsPaused(false)
     pause.resumed.resolve(undefined)
   }
+  try {
+    store.setEditsPaused(true)
+  } catch (error) {
+    // Nobody would hold the pause, so nothing would ever end it.
+    resume()
+    throw error
+  }
+  return resume
 }
 
 export const areEditsPaused = (store: EditorStore): boolean => pauses.has(store)
@@ -34,4 +41,17 @@ export async function untilEditsResume(store: EditorStore, signal?: AbortSignal)
   for (let pause = pauses.get(store); pause; pause = pauses.get(store)) {
     await (signal ? untilAborted(pause.resumed.promise, signal) : pause.resumed.promise)
   }
+}
+
+/**
+ * Saves what someone finished typing: now, or once the document takes edits again. What was typed
+ * for a document that was replaced meanwhile goes with it.
+ */
+export function saveWhenEditable(store: EditorStore, save: () => void): void {
+  if (!areEditsPaused(store)) {
+    save()
+    return
+  }
+  const { graph } = store
+  void untilEditsResume(store).then(() => (store.graph === graph ? save() : undefined))
 }

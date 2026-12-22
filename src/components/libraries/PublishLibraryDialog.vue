@@ -6,6 +6,7 @@ import type { LibraryAssetChange } from '@open-pencil/core/library'
 import { useMessages } from '@open-pencil/vue/i18n'
 
 import { ownEditorStore, useEditorStore } from '@/app/editor/active-store'
+import { untilEditsResume } from '@/app/editor/edit-pause'
 import { publishLibraryDialogOpen, useLibraryService } from '@/app/libraries'
 import { documentBucket } from '@/app/libraries/places/bucket'
 import {
@@ -84,6 +85,9 @@ watch(publishLibraryDialogOpen, async (open) => {
   changes.value = []
   selectedKeys.value = new Set()
   loading.value = true
+  // Listing the rows gives the document's components their keys, an edit as any other.
+  await untilEditsResume(target)
+  if (request !== opening) return
   const recorded = readSourceLibraryPublication(target.graph)
   libraryId.value = recorded?.libraryId ?? libraryId.value
   libraryName.value = recorded?.name ?? target.graph.getNode(target.graph.rootId)?.name ?? ''

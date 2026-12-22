@@ -17,8 +17,7 @@ const UNSAID_MS = SECOND_MS
 const TICK_MS = SECOND_MS / 4
 /**
  * The most one tick counts for. A window at work, as while it lays out a large page, hears
- * nothing from its room, so that time is not the room's; a tab in the background ticks once a
- * second.
+ * nothing from its room, so that time is not the room's.
  */
 const MAX_TICK_MS = SECOND_MS
 /** How long a room has to answer: longer once its relay is known to be at work on it. */
@@ -37,8 +36,13 @@ export interface RoomWait {
    * it leaves, the shorter time counts again, from the clock's start.
    */
   setRelayPresent(present: boolean): void
-  /** Ends the wait: the room answered, or there is none to wait for. */
+  /** Ends the wait: the room answered, or this document has none. */
   end(): void
+  /**
+   * Ends the wait since the server can't be asked for a room now, as once the person signed out.
+   * The tab waits again once it can.
+   */
+  endOutOfReach(): void
 }
 
 /** The document each tab last waited for a room with. */
@@ -46,6 +50,9 @@ const waited = new WeakMap<EditorStore, SceneGraph>()
 
 /** Whether the tab has waited for a room with the document it shows, whatever came of it. */
 export const hasAwaitedRoom = (store: EditorStore): boolean => waited.get(store) === store.graph
+
+/** A tab nobody sees ticks as seldom as once a minute, so all the time between counts there. */
+const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
 
 function setAwaited(store: EditorStore, awaited: boolean) {
   if (cloudRoomsAwaited.value.has(store) === awaited) return
@@ -67,9 +74,10 @@ export function awaitRoom(
     greetedAnswerMs = GREETED_ANSWER_MS
   }: { answerMs?: number; greetedAnswerMs?: number } = {}
 ): RoomWait {
+  // First, so an edit the pause ends stays with the room or document it was made in.
+  const resume = pauseEdits(store)
   beginHoldingEdits(store)
   waited.set(store, store.graph)
-  const resume = pauseEdits(store)
   let clocked = false
   let limit = answerMs
   let elapsed = 0
@@ -77,7 +85,7 @@ export function awaitRoom(
   const clock = useIntervalFn(
     () => {
       const now = performance.now()
-      elapsed += Math.min(now - ticked, MAX_TICK_MS)
+      elapsed += isHidden() ? now - ticked : Math.min(now - ticked, MAX_TICK_MS)
       ticked = now
       if (isOver()) end()
       else if (elapsed >= UNSAID_MS) setAwaited(store, true)
@@ -100,9 +108,12 @@ export function awaitRoom(
   return {
     startClock() {
       if (clocked) return
-      // The document may have been replaced since the wait began, as a restore does.
-      beginHoldingEdits(store)
-      waited.set(store, store.graph)
+      // A restore replaces the document while the tab waits. Any other has its recording already,
+      // which its room may have taken over: a second one would hold edits the room knows.
+      if (!hasAwaitedRoom(store)) {
+        beginHoldingEdits(store)
+        waited.set(store, store.graph)
+      }
       clocked = true
       elapsed = 0
       ticked = performance.now()
@@ -111,7 +122,11 @@ export function awaitRoom(
       limit = present ? greetedAnswerMs : answerMs
       if (isOver()) end()
     },
-    end
+    end,
+    endOutOfReach() {
+      waited.delete(store)
+      end()
+    }
   }
 }
 

@@ -19,7 +19,7 @@ import {
 } from '@/app/ai/reply/run'
 import {
   AUTOMATION_UNDO_LABEL,
-  DOCUMENT_REPLACED,
+  DOCUMENT_REPLACED_FIRST,
   loadAtomicToolFonts,
   recordAgentEdit
 } from '@/app/automation/execution/editor'
@@ -219,7 +219,7 @@ export async function runEditorTool(call: EditorToolCall): Promise<unknown> {
     call.signal?.throwIfAborted()
     // The call's API edits the document it was made for; one replaced while it waited its turn,
     // as the Code panel's preview does, is no longer the one anyone sees.
-    if (graphOf(figma) !== store.graph) return { error: DOCUMENT_REPLACED }
+    if (graphOf(figma) !== store.graph) return { error: DOCUMENT_REPLACED_FIRST }
     // Stopped while waiting for its turn: the reply is over, so nothing more is edited.
     if (reply && !reply.run.active) return { error: STOPPED_BEFORE_CALL }
     if (reply) {

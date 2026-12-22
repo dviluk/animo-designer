@@ -1,5 +1,6 @@
 import { spyOn } from 'bun:test'
 
+import { cloudChecksum } from '@open-pencil/cloud/client'
 import type { CollaborationTicket } from '@open-pencil/cloud/contract'
 import { fetchStub } from '@open-pencil/test-support/fetch'
 
@@ -21,12 +22,37 @@ const refused = (status: number, code: string) => Response.json({ error: { code 
 
 /** What the tab's Cloud server answers; a test may change it while the tab is open. */
 export interface CloudTabServer {
-  /** The account signed in. */
-  userId: string
+  /** The account signed in; null for none. */
+  userId: string | null
+  /** False while nothing reaches the server. */
+  reachable?: boolean
   /** The ticket for the document's room, or a status to refuse it with. */
   ticket: () => Promise<CollaborationTicket | number>
-  /** The stored document, asked for as a restore does. */
+  /** The stored document, asked for as a restore does; the tab's own file unless given. */
   download?: () => Promise<Response>
+}
+
+/** What a server says of a document's stored revision, its file to be read from `url`. */
+export async function storedRevision(documentId: string, file: Uint8Array, url: string) {
+  const now = new Date().toISOString()
+  const revisionId = crypto.randomUUID()
+  return {
+    document: {
+      id: documentId,
+      workspaceId: crypto.randomUUID(),
+      name: 'Design',
+      currentRevisionId: revisionId,
+      version: 1,
+      createdAt: now,
+      updatedAt: now
+    },
+    revisionId,
+    byteSize: file.byteLength,
+    checksum: await cloudChecksum(file),
+    contentType: 'application/octet-stream',
+    download: { url, method: 'GET', headers: {}, expiresAt: now },
+    images: []
+  }
 }
 
 /**
@@ -41,11 +67,14 @@ export async function openCloudTab(
 ) {
   const requests = spyOn(globalThis, 'fetch').mockImplementation(
     fetchStub(async (input) => {
+      if (server.reachable === false) throw new TypeError('Failed to fetch')
       const { pathname } = new URL(input instanceof Request ? input.url : String(input))
       if (pathname === '/.well-known/openpencil') {
         return Response.json(cloudDiscoveryFixture(ORIGIN))
       }
+      if (pathname === '/file') return new Response(Uint8Array.from(file))
       if (pathname === '/api/account/status') {
+        if (server.userId === null) return refused(401, 'unauthorized')
         const user = { userId: server.userId, email: 'grace@example.com', name: 'Grace' }
         return Response.json({ user, state: 'active' })
       }
@@ -58,6 +87,10 @@ export async function openCloudTab(
       }
       if (server.download && pathname.startsWith(`/api/documents/${documentId}`)) {
         return server.download()
+      }
+      if (pathname === `/api/documents/${documentId}`) {
+        const document = await storedRevision(documentId, file, `${ORIGIN}/file`)
+        return Response.json({ document })
       }
       return refused(404, 'not_found')
     })

@@ -12,7 +12,7 @@ import { DEFAULT_AGENT_STEPS } from '@/app/ai/reply/step-limit'
 import { readToolChange } from '@/app/ai/tools/changes/store'
 import { runEditorTool } from '@/app/ai/tools/runner'
 import { makeFigmaFromStore } from '@/app/automation/bridge/figma-factory'
-import { DOCUMENT_REPLACED } from '@/app/automation/execution/editor'
+import { DOCUMENT_REPLACED, DOCUMENT_REPLACED_FIRST } from '@/app/automation/execution/editor'
 import * as lock from '@/app/automation/execution/lock'
 import * as fonts from '@/app/editor/fonts'
 import { createEditorStore, type EditorStore } from '@/app/editor/session/create'
@@ -109,7 +109,7 @@ test('a call whose document was replaced while it waited for its turn edits noth
   held.resolve(undefined)
 
   await expect(first).rejects.toThrow(DOCUMENT_REPLACED)
-  expect(await queued).toEqual({ error: DOCUMENT_REPLACED })
+  expect(await queued).toEqual({ error: DOCUMENT_REPLACED_FIRST })
   expect(graph.getChildren(pageId)).toEqual([])
 })
 
