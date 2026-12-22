@@ -26,6 +26,11 @@ export type CollaborationRelayOptions = {
    */
   maximumRoomBytes?: number
   maximumConnectionsPerRoom: number
+  /**
+   * Compresses what a peer joining lacks, as raw deflate, beside the relay's thread, so the other
+   * rooms go on meanwhile. Without it the relay compresses on its own thread.
+   */
+  compressSyncReply?: (update: Uint8Array) => Promise<Uint8Array>
   /** The participant limit policy sets for a document, or null for none. */
   maximumParticipants?: (documentId: string) => Promise<number | null>
   /**

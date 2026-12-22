@@ -6,6 +6,7 @@ import {
 } from '#cloud/contract'
 
 import { authorizeRelayTicket, principalKey, type RelayAuthorization } from './authorize'
+import type { OrderedSocket } from './ordered-socket'
 import type { RelayPeerState } from './resume'
 
 /** One client's socket, as a runtime adapter hands it to the relay. */
@@ -28,7 +29,7 @@ export type RelayConnection = {
 /** A socket admitted to a room, as the person and permission its ticket names. */
 export type RelayPeer = {
   id: string
-  socket: RelaySocket
+  socket: OrderedSocket
   authorization: RelayAuthorization
   presenceClients: Set<number>
   /** Whether the peer's editor runs design tools apps call (`agent-tools.ts`). */

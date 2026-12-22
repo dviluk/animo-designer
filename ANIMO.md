@@ -1,10 +1,11 @@
 # animo-designer: what this fork changes, and how its server image is built
 
 `dviluk/animo-designer` mirrors `open-pencil/open-pencil` for one self-hosted Cloud server on one of our own machines.
-It carries fifteen small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
-and eleven with none: the fifth, sixth, eighth, tenth, eleventh, thirteenth, fourteenth and fifteenth are fixes, the
-seventh raises a limit, the ninth keeps the pages from naming this server to other sites, and the twelfth sends nothing
-to upstream's analytics or error reports, whatever a build or the server's settings say.
+It carries sixteen small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
+and twelve with none: the fifth, sixth, eighth, tenth, eleventh, thirteenth, fourteenth and fifteenth are fixes, the
+seventh raises a limit, the ninth keeps the pages from naming this server to other sites, the twelfth sends nothing
+to upstream's analytics or error reports, whatever a build or the server's settings say, and the sixteenth makes a large
+design's room answer sooner.
 Everything else of ours lives outside this repository: the server's compose and settings files, its data folders and its
 secrets.
 
@@ -442,12 +443,13 @@ secrets.
   - **An agent's edit waits** for the room and then runs; it is never refused for this. So does an agent's undo, unless
     the agent gives it up. Publishing a library waits too, and slide notes left in the wait are saved after it.
   - **A room that takes ten seconds** leaves the design open for editing, or twenty once its relay has greeted the
-    window: the relay greets before it loads the room, which takes it seven to eleven seconds for the largest design.
-    When the relay leaves again, the ten seconds count, from the start of the join. The clock counts at most one second
-    for each time the window was too busy to hear the room, so a large design still being laid out doesn't use it up; in
-    a tab nobody sees, which ticks as seldom as once a minute, it counts all of the time. After a restore the time
-    counts from when the restored version is in, whether or not anyone looks at the tab; on a shared link, which shows
-    the older version until the room answers, from when the room's ticket is in.
+    window: the relay greets once it has read the room, and then makes its answer, which took it eight to ten seconds
+    more for the largest design before the sixteenth change, and takes it about one since. When the relay leaves again,
+    the ten seconds count, from the start of the join. The clock counts at most one second for each time the window was
+    too busy to hear the room, so a large design still being laid out doesn't use it up; in a tab nobody sees, which
+    ticks as seldom as once a minute, it counts all of the time. After a restore the time counts from when the restored
+    version is in, whether or not anyone looks at the tab; on a shared link, which shows the older version until the
+    room answers, from when the room's ticket is in.
   - **What is edited from then on is recorded,** and a room left before it answered, as when the account changes, leaves
     the recording to the next one. When the room arrives, those edits come off, the room's copy takes the file's place,
     and they go back on top, each writing only the fields and the places it changed. A layer drawn here is sent whole;
@@ -546,6 +548,52 @@ secrets.
   `history/concurrent.test.ts`, `packages/scene-graph/tests/undo/open-edit.test.ts`,
   `packages/vue/tests/canvas/pause.test.ts` and `tools/input.test.ts`, `tests/app/ai/tools/runner.test.ts` and
   `tests/app/libraries/publish/document.test.ts`.
+
+## The sixteenth change: a large design's room answers in about two seconds
+
+- **What upstream does:** the relay holds a room as one encoded update, and one thread serves every room. For a window's
+  first answer it reads the whole room four times over, unpacking every value and packing it again: from the format
+  rooms are saved in to the one it holds, for which updates it holds, for what the window lacks, and for the
+  compression. Measured on two processors of our busy server, our largest design (11,579 layers, 117 MB as saved) kept
+  the first person waiting 14 to 18 seconds and the second one seven to eight, and every other room stood still for up
+  to ten of them at a stretch. In the same rounds, with this change, the first person waited 1.8 to 2.3 seconds.
+- **Why we change it:** the design takes no edits until that answer is in (the fifteenth change), and what people do in
+  every other design waits too.
+- **What it does:**
+  - **Values travel as bytes.** Both of Yjs's formats store a value the same way, and values are nearly all of a room.
+    So the relay's own passes over a room copy each one as it is, and write the same bytes Yjs writes. Yjs still reads
+    whatever a window sends whole before the room takes it.
+  - **A window that holds nothing** gets the room as it is, with nothing compared.
+  - **On our server, Node's own zlib** compresses the answer on other threads, a large one in four parts at once, which
+    join into one stream that a window opens as before. The answer comes out an eighth larger. Node also makes the
+    checksum of a saved room. The Cloudflare relay compresses as upstream's does.
+  - **The whole room is compressed once,** from the moment it opens, before its first window asks. Until the room
+    changes, everyone else who joins gets that same answer at once; the relay holds it beside the room, a fifth of the
+    room's size.
+  - **What others send a window** while its answer is being made waits behind the answer, in order. What the window
+    itself sends is taken at once, so a tab closed before its answer loses nothing the relay received. An answer that
+    can't be made closes the window's connection, and the window joins again.
+  - **Yjs takes over a room the fast way can't read,** as one holding a subdocument, which our designs never do: the
+    room opens as slowly as before, and the log says "Reading a collaboration room fast failed; Yjs reads it", with the
+    room and the reason.
+- **Going back:** a room is saved in the same format, byte for byte, so the version before reads every design.
+- **The limits:**
+  - Reading the largest design's room still holds the thread for up to 1.3 seconds at a stretch: when its first window
+    opens it, and again when someone joins after an edit or the relay saves the whole room.
+  - An update a window sends is still read whole by Yjs on that thread, so a window that fills an empty room with a
+    large design holds the other rooms as long as before.
+- **The setting:** none. Drop it if upstream makes the relay's passes as cheap.
+- **The files:** in `packages/cloud/src/server/collaboration/relay/`: `packed.ts`, `passes.ts` and `ordered-socket.ts`
+  (new), `state.ts`, `log.ts`, `room.ts`, `hub.ts`, `connection.ts`, `loads.ts`, `authorize.ts`, `persistence.ts` and
+  `options.ts` (`compressSyncReply`); `relay.ts`, `server.ts` and `index.ts` in `packages/cloud/src/runtime/node/`; and
+  `packages/collab/src/room/protocol.ts` (`compressSyncReply`).
+- **The tests:** `passes.test.ts` (each kind of content against Yjs's own bytes, and Yjs taking over), `answers.test.ts`
+  (order, work sent before a tab closes or the document is taken down, a ticket that lapses, a failed answer, a room
+  reopened during its last save) and `state.test.ts` (a value Yjs can't read) in
+  `packages/cloud/tests/server/collaboration/relay/`, and cases in `packages/cloud/tests/runtime/node/relay.test.ts`.
+  `tests/helpers/collab/relay-server.ts` hands its relay Node's compression, so every test of two windows uses it.
+  With `NODE_ENV=development`, the "values" case of `passes.test.ts` fails before it reaches the relay: Yjs freezes what
+  a document is given in that mode, and can't freeze the case's byte array inside an object.
 
 ## What still reaches outside
 

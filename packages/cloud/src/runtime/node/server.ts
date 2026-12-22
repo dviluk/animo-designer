@@ -30,7 +30,7 @@ import { migratedNodeCloudDatabase } from './bootstrap'
 import { loadNodeCloudServerConfig } from './config'
 import { createNodeTransactionalEmailRuntime } from './email/runtime'
 import { listen } from './listen'
-import { attachCollaborationRelay } from './relay'
+import { attachCollaborationRelay, compressSyncReply, snapshotChecksum } from './relay'
 import { proxyRequestId } from './request-id'
 import { developmentSiteFiles, nodeSiteFiles } from './site'
 
@@ -134,8 +134,9 @@ async function startConfiguredServer(
       })
     : undefined
   const relay = createCollaborationRelay({
+    compressSyncReply,
     authSecret: config.authSecret,
-    store: createCollaborationStateStore(database, objects),
+    store: createCollaborationStateStore(database, objects, snapshotChecksum),
     maximumMessageBytes: config.technicalLimits.maximumCollaborationMessageBytes,
     maximumConnectionsPerRoom: config.technicalLimits.maximumConnectionsPerRoom,
     onError: (message, error, { userId, ...resources } = {}) =>

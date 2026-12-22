@@ -30,13 +30,27 @@ export class RoomLoadRefusedError extends Error {
 }
 
 /**
- * Marks a load of the room as begun in the runtime's record, refusing a room whose last loads each
- * ended the relay before they held. Whether the load is marked, so the relay clears it once held.
+ * Loads a room with `load`, marked as begun in the runtime's record, and says whether the load is
+ * marked, so the relay clears it once held. A room whose last loads each ended the relay before
+ * they held is refused. A load that fails takes its mark back, since the relay outlived it;
+ * `onUnrecorded` is told when the record could not.
  */
-export async function beginRoomLoad(
+export async function markedRoomLoad<Loaded>(
   record: RoomLoadRecord | undefined,
-  roomId: string
-): Promise<boolean> {
+  roomId: string,
+  load: () => Promise<Loaded>,
+  onUnrecorded: (error: unknown) => void
+): Promise<{ loaded: Loaded; marked: boolean }> {
+  const marked = await beginRoomLoad(record, roomId)
+  try {
+    return { loaded: await load(), marked }
+  } catch (error) {
+    if (marked) await record?.failed(roomId).catch(onUnrecorded)
+    throw error
+  }
+}
+
+async function beginRoomLoad(record: RoomLoadRecord | undefined, roomId: string): Promise<boolean> {
   if (!record) return false
   // A refused load marks nothing, so refusing a room does not keep its marks from lapsing.
   const unheld = await record.unheld(roomId)

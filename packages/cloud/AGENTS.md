@@ -50,6 +50,8 @@ Optional, self-hostable backend; the design is in `packages/docs/development/clo
 ## Collaboration relay
 
 - The relay hub in `src/server/collaboration/relay/` is runtime-neutral: runtimes hand it sockets through `RelaySocket` and own listening (`src/runtime/node/relay.ts`). It joins every room as the `server` peer, so it must keep answering `sync-step1` and saving the room document.
+- The relay's passes over a room it holds go through `RoomPasses` (`src/server/collaboration/relay/passes.ts`), which carry each value over as bytes; what a peer sends is read whole by Yjs before the room takes it, since those passes check no value. Hold a changed pass to the bytes Yjs writes (`tests/server/collaboration/relay/passes.test.ts`).
+- While a peer's answer is compressed beside the thread, everything else sent to that peer waits behind it: send to an admitted peer through its `OrderedSocket`, never the runtime's socket (`tests/server/collaboration/relay/answers.test.ts`).
 - Viewers may send only the channels in `VIEWER_ACTIONS`; every other channel from them is dropped, and presence is stamped from the ticket by `stampAwareness` (`tests/server/collaboration/relay/hub.test.ts`).
 - Decoders must consume exactly the frame's bytes and copy payloads out, since socket buffers are pooled (`src/contract/relay.ts`, `tests/contract/relay.test.ts`).
 - Send frames through `relayServerMessages` and `relayClientMessages`, which split anything past `RELAY_FRAGMENT_BYTES` into fragments, and read sockets through the matching assemblers; never send an encoded frame whole (`tests/server/collaboration/relay/hub.test.ts`).

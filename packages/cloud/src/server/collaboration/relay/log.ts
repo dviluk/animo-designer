@@ -1,5 +1,6 @@
+import { guardedPasses } from './passes'
 import type { CollaborationRoomIdentity, CollaborationStateStore } from './persistence'
-import { roomStateFromSaved, savedState, savedUpdates, type RoomState } from './state'
+import { roomStateFromSaved, type RoomState } from './state'
 
 /**
  * When a room folds its log into a fresh snapshot: after this many updates or bytes logged, though a
@@ -33,14 +34,17 @@ export type RoomLog = {
 /**
  * A room's state as its store saved it, its snapshot with the updates logged after it, and the
  * log its saves go to. Each room has one writer, the relay holding it, so sequences only grow.
+ * `onSlowRoom` is told why once the room can only be read the slow way (`guardedPasses`).
  */
 export async function openRoomLog(
   store: CollaborationStateStore,
   room: CollaborationRoomIdentity,
-  limits: RoomLogLimits
+  limits: RoomLogLimits,
+  onSlowRoom: (error: unknown) => void = () => undefined
 ): Promise<{ state: RoomState; log: RoomLog }> {
   const saved = await store.load(room)
-  const state = roomStateFromSaved(saved.snapshot, saved.updates)
+  const passes = guardedPasses(onSlowRoom)
+  const state = roomStateFromSaved(saved.snapshot, saved.updates, passes)
 
   /** Updates since the last save, which the next one logs. */
   let pending: Uint8Array[] = []
@@ -63,7 +67,7 @@ export async function openRoomLog(
     compactNext = false
     // The row this save would log, measured as stored, so a large save, such as an editor's whole
     // document on joining an empty room, becomes the snapshot instead of a row every load reads.
-    const update = !asked && batch.length > 0 ? savedUpdates(batch) : null
+    const update = !asked && batch.length > 0 ? passes.save(passes.merge(batch)) : null
     const share = snapshotBytes * LOG_SHARE
     const unfolded = loggedBytes + (update?.byteLength ?? 0)
     const compact =
@@ -71,7 +75,7 @@ export async function openRoomLog(
       (unfolded > 0 && unfolded >= Math.max(limits.bytes, share)) ||
       (closing && unfolded > 0 && unfolded >= share)
     if (compact) {
-      const snapshot = savedState(state)
+      const snapshot = passes.save(state.encode())
       await store.compact(room, sequence, snapshot)
       snapshotBytes = snapshot.byteLength
       loggedCount = 0

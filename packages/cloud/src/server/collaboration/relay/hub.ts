@@ -10,7 +10,7 @@ import { COLLAB_ACTIONS, MAX_COLLAB_MESSAGE_BYTES, RELAY_SERVER_PEER } from '@op
 import { DEADLINE_MS, SECOND_MS } from '@open-pencil/std/timing'
 
 import { createAgentToolCalls, mayHostTools, toolRequest } from './agent-tools'
-import type { RelayAuthorization } from './authorize'
+import { ticketIds, type RelayAuthorization } from './authorize'
 import { stampAwareness } from './awareness'
 import { compactionDue } from './compaction'
 import {
@@ -21,17 +21,22 @@ import {
   type RelayRoomFrame,
   type RelaySocket
 } from './connection'
-import { beginRoomLoad, RoomLoadRefusedError } from './loads'
+import { markedRoomLoad, RoomLoadRefusedError } from './loads'
 import { openRoomLog } from './log'
-import type { CollaborationRelayOptions, RelayErrorIds } from './options'
+import type { CollaborationRelayOptions } from './options'
+import { orderedSocket } from './ordered-socket'
+import { NOTHING_HELD } from './passes'
 import type { RelayPeerState } from './resume'
 import {
-  answerAsServer,
+  answerSyncRequest,
   applyToRoom,
+  compressedOnce,
+  loadedContent,
   needsDocument,
   newRoom,
   send,
   sendAll,
+  takeSyncReply,
   updatesDocument,
   type Room,
   type RoomContent
@@ -45,15 +50,8 @@ const PERSIST_RETRY_MS = 30 * SECOND_MS
 const AUTH_TIMEOUT_MS = DEADLINE_MS.request
 /** How long an editor has to answer a compaction request before another may be asked. */
 const COMPACTION_ANSWER_MS = 30 * SECOND_MS
-/** A state vector naming nothing, which a peer answers with its whole document. */
-const NOTHING_HELD = new Uint8Array([0])
 
 export type { RelayConnection, RelaySocket } from './connection'
-
-/** A verified ticket's document, and its person when they signed in rather than came as a guest. */
-function ticketIds({ documentId, principal }: RelayAuthorization): RelayErrorIds {
-  return principal.kind === 'user' ? { documentId, userId: principal.userId } : { documentId }
-}
 
 /** Messages a viewer may send; their document writes never leave the relay. */
 const VIEWER_ACTIONS = new Set<string>([COLLAB_ACTIONS.syncStep1, COLLAB_ACTIONS.awareness])
@@ -92,6 +90,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     options.onError ??
     ((message, error, ids) =>
       logCloud('error', message, { source: 'relay', ...ids, error: loggedError(error) }))
+  const compress = options.compressSyncReply && compressedOnce(options.compressSyncReply)
 
   async function openRoom(authorization: RelayAuthorization): Promise<Room> {
     const existing = rooms.get(authorization.roomId)
@@ -138,34 +137,18 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
   /** The room's document and log, loaded from the store the first time something needs them. */
   function contentOf(room: Room): Promise<RoomContent> {
     if (room.content) return Promise.resolve(room.content)
-    const loaded = async () => {
-      const marked = await beginRoomLoad(options.loads, room.id)
-      try {
-        return { ...(await openRoomLog(options.store, room.identity, logLimits)), marked }
-      } catch (error) {
-        // The relay outlived this load, so it does not count toward refusing the room.
-        if (marked) {
-          await options.loads?.failed(room.id).catch((failure: unknown) => {
-            report('Recording a collaboration room load failed', failure, room.identity)
-          })
-        }
-        throw error
-      }
-    }
-    room.loading ??= loaded().then(
-      ({ state, log, marked }) => {
-        const content: RoomContent = {
-          state,
-          loadMark: marked ? 'unheld' : null,
-          log,
-          compactedBytes: state.bytes,
-          deletions: 1,
-          compactedDeletions: 0,
-          compactionAsked: null,
-          asked: new Map()
-        }
-        room.content = content
-        return content
+    const load = () =>
+      openRoomLog(options.store, room.identity, logLimits, (error) =>
+        report('Reading a collaboration room fast failed; Yjs reads it', error, room.identity)
+      )
+    room.loading ??= markedRoomLoad(options.loads, room.id, load, (error) =>
+      report('Recording a collaboration room load failed', error, room.identity)
+    ).then(
+      ({ loaded, marked }) => {
+        room.content = loadedContent(loaded.state, loaded.log, marked)
+        // Whoever opened the room is about to ask for it, mostly for all of it.
+        void compress?.(loaded.state.encode())
+        return room.content
       },
       (error: unknown) => {
         room.loading = null
@@ -229,12 +212,6 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     })
   }
 
-  /** Saves the room soon after it changed, and asks for a compaction when it has grown enough. */
-  function changed(room: Room, content: RoomContent) {
-    schedulePersist(room)
-    askForCompaction(room, content)
-  }
-
   function forward(
     room: Room,
     from: RelayPeer,
@@ -247,6 +224,27 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
       ? [room.peers.get(target)]
       : [...room.peers.values()].filter((peer) => peer !== from)
     sendAll(deliverable(recipients.flatMap((peer) => (peer ? [peer] : []))), frame)
+  }
+
+  /** Handles a message to the relay's own peer. */
+  function handleAsServer(
+    room: Room,
+    content: RoomContent,
+    peer: RelayPeer,
+    namespace: string,
+    payload: Uint8Array
+  ) {
+    if (namespace === COLLAB_ACTIONS.syncStep1) {
+      const present = () => room.peers.get(peer.id) === peer && current(peer)
+      answerSyncRequest(content, peer, payload, compress, present)
+    } else if (
+      namespace === COLLAB_ACTIONS.syncReply &&
+      takeSyncReply(content, peer, payload, maximumRoomBytes)
+    ) {
+      schedulePersist(room)
+    }
+    // The room grew, or a copy that did not shrink it left deletions taken while it was asked for.
+    askForCompaction(room, content)
   }
 
   function handleMessage(
@@ -282,13 +280,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     }
 
     if (target === RELAY_SERVER_PEER) {
-      if (!content) return
-      if (answerAsServer(content, peer, namespace, payload, maximumRoomBytes)) {
-        changed(room, content)
-      } else {
-        // A copy that did not shrink the room may leave deletions taken while it was asked for.
-        askForCompaction(room, content)
-      }
+      if (content) handleAsServer(room, content, peer, namespace, payload)
       return
     }
     if (updatesDocument(namespace)) {
@@ -370,6 +362,12 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     )
   }
 
+  /** A peer's socket, which closes, with a report, when its answer cannot be made. */
+  const socketFor = (socket: RelaySocket, authorization: RelayAuthorization) =>
+    orderedSocket(socket, (error) =>
+      report('Answering a collaboration peer failed', error, ticketIds(authorization))
+    )
+
   async function admit(
     socket: RelaySocket,
     authorization: RelayAuthorization
@@ -398,13 +396,13 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     }
     const peer: RelayPeer = {
       id: crypto.randomUUID(),
-      socket,
+      socket: socketFor(socket, authorization),
       authorization,
       presenceClients: new Set(),
       toolHost: false
     }
     remember(peer)
-    send(socket, {
+    send(peer.socket, {
       type: 'welcome',
       peerId: peer.id,
       peers: [RELAY_SERVER_PEER, ...room.peers.keys()]
@@ -415,7 +413,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     if (authorization.permission === 'edit') {
       const content = await contentOf(room)
       content.asked.set(peer.id, [...(content.asked.get(peer.id) ?? []), { kind: 'join' }])
-      send(socket, {
+      send(peer.socket, {
         type: 'message',
         namespace: COLLAB_ACTIONS.syncStep1,
         from: RELAY_SERVER_PEER,
@@ -500,7 +498,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
       }
       const peer: RelayPeer = {
         id: saved.peerId,
-        socket,
+        socket: socketFor(socket, authorization),
         authorization,
         presenceClients: new Set(saved.presenceClients),
         toolHost: saved.toolHost && mayHostTools({ authorization })

@@ -21,5 +21,5 @@ export {
   type SMTPTransactionalEmailTransportOptions
 } from './email/transport'
 export { createS3ObjectStore } from '#cloud/runtime/s3/objects'
-export { attachCollaborationRelay } from './relay'
+export { attachCollaborationRelay, compressSyncReply } from './relay'
 export { startNodeCloudServer, type NodeCloudServerOptions } from './server'

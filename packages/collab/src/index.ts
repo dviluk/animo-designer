@@ -28,9 +28,9 @@ export {
 } from './room/images'
 export {
   COLLAB_ACTIONS,
+  compressSyncReply,
   decodeRoomUpdate,
   encodeSyncReply,
-  encodeSyncReplyFromUpdate,
   MAX_COLLAB_MESSAGE_BYTES,
   RELAY_SERVER_PEER
 } from './room/protocol'

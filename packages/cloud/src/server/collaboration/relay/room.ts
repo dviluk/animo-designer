@@ -1,9 +1,15 @@
 import { RELAY_CLOSE, relayServerMessages, type RelayServerFrame } from '#cloud/contract'
 
-import { COLLAB_ACTIONS, decodeRoomUpdate, RELAY_SERVER_PEER } from '@open-pencil/collab'
+import {
+  COLLAB_ACTIONS,
+  compressSyncReply,
+  decodeRoomUpdate,
+  RELAY_SERVER_PEER
+} from '@open-pencil/collab'
 
 import type { RelayPeer, RelaySocket } from './connection'
 import type { RoomLog } from './log'
+import type { CollaborationRelayOptions } from './options'
 import type { RoomState } from './state'
 
 /**
@@ -62,6 +68,20 @@ export type Room = {
 /** A room with no peers whose document has not been loaded. */
 export function newRoom(id: string, identity: Room['identity']): Room {
   return { id, identity, peers: new Map(), persistTimer: null, content: null, loading: null }
+}
+
+/** A room's document as it was just loaded, with the load marked for the runtime or not. */
+export function loadedContent(state: RoomState, log: RoomLog, marked: boolean): RoomContent {
+  return {
+    state,
+    loadMark: marked ? 'unheld' : null,
+    log,
+    compactedBytes: state.bytes,
+    deletions: 1,
+    compactedDeletions: 0,
+    compactionAsked: null,
+    asked: new Map()
+  }
 }
 
 /** Sends a frame to one socket, split into fragments as the relay sends every frame. */
@@ -155,38 +175,82 @@ function readPeerUpdate(
 }
 
 /**
- * Handles a message addressed to the relay's own peer: a sync request is answered from the room,
- * and a sync reply is taken into it, or, from the editor asked for its whole copy, compacts it.
- * Whether the room changed.
+ * `compress`, run once for each update for as long as something holds the update. A room at rest
+ * answers everyone who holds none of it with the same one, so they share it, and it goes with the
+ * room's next change. One that fails is run again when next asked for.
  */
-export function answerAsServer(
+export function compressedOnce(
+  compress: NonNullable<CollaborationRelayOptions['compressSyncReply']>
+): typeof compress {
+  const made = new WeakMap<Uint8Array, Promise<Uint8Array>>()
+  return (update) => {
+    const known = made.get(update)
+    if (known) return known
+    const payload = compress(update)
+    made.set(update, payload)
+    payload.catch(() => made.delete(update))
+    return payload
+  }
+}
+
+/**
+ * Answers a peer's sync request with what the room holds that the peer lacks. While `compress`
+ * works beside the thread, what the relay sends the peer waits behind the answer: an edit it got
+ * first would build on layers it does not hold yet. What the peer sends is taken meanwhile, since
+ * a peer that leaves before its answer is made may never send it again.
+ *
+ * `present` says whether the peer is still in the room with a ticket that holds, which is asked
+ * again once the answer is made.
+ */
+export function answerSyncRequest(
   content: RoomContent,
   peer: RelayPeer,
-  namespace: string,
+  stateVector: Uint8Array,
+  compress: CollaborationRelayOptions['compressSyncReply'],
+  present: () => boolean
+) {
+  const missing = () => {
+    try {
+      return content.state.missing(stateVector)
+    } catch {
+      peer.socket.close(RELAY_CLOSE.protocol, 'Malformed state vector')
+      return null
+    }
+  }
+  const reply = (payload: Uint8Array): RelayServerFrame => ({
+    type: 'message',
+    namespace: COLLAB_ACTIONS.syncReply,
+    from: RELAY_SERVER_PEER,
+    payload
+  })
+  if (!compress) {
+    const update = missing()
+    if (update) send(peer.socket, reply(compressSyncReply(update)))
+    return
+  }
+  peer.socket.sendOnceMade(async () => {
+    const update = present() ? missing() : null
+    const payload = update && (await compress(update))
+    return payload && present() ? relayServerMessages(reply(payload)) : []
+  })
+}
+
+/**
+ * Takes a sync reply addressed to the relay's own peer into the room, or, from the editor asked
+ * for its whole copy, compacts the room with it. Whether the room changed.
+ */
+export function takeSyncReply(
+  content: RoomContent,
+  peer: RelayPeer,
   payload: Uint8Array,
   limit: number
 ): boolean {
-  if (namespace === COLLAB_ACTIONS.syncStep1) {
-    let reply: Uint8Array
-    try {
-      reply = content.state.syncReply(payload)
-    } catch {
-      peer.socket.close(RELAY_CLOSE.protocol, 'Malformed state vector')
-      return false
-    }
-    send(peer.socket, {
-      type: 'message',
-      namespace: COLLAB_ACTIONS.syncReply,
-      from: RELAY_SERVER_PEER,
-      payload: reply
-    })
-    return false
-  }
-  if (namespace !== COLLAB_ACTIONS.syncReply) return false
   const asked = content.asked.get(peer.id)
   const answers = asked?.shift()
   if (asked?.length === 0) content.asked.delete(peer.id)
-  if (answers?.kind !== 'copy') return applyToRoom(content, peer, namespace, payload, limit)
+  if (answers?.kind !== 'copy') {
+    return applyToRoom(content, peer, COLLAB_ACTIONS.syncReply, payload, limit)
+  }
   const compacted = compactWithCopy(content, payload, limit)
   // A copy that did not shrink the room counts too, so the relay asks again only once it grew
   // and deleted more.

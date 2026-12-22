@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { packedPasses } from '#cloud/server/collaboration/relay/passes'
 import { roomStateFromSaved } from '#cloud/server/collaboration/relay/state'
 import * as Y from 'yjs'
 
@@ -36,5 +37,23 @@ describe('room state', () => {
     const update = client().edit((text) => text.insert(0, 'hello'))
     expect(state.read(update)).toEqual({ adds: true, deletes: false })
     expect(state.read(update.subarray(0, -1))).toBeNull()
+  })
+
+  test('takes no value from a peer that Yjs cannot read, which its own passes carry over', () => {
+    const holding = (values: string[]) => {
+      const document = new Y.Doc()
+      document.getArray('values').insert(0, values)
+      return Y.encodeStateAsUpdateV2(document)
+    }
+    const unreadable = holding(['spoiled'])
+    // The first letter becomes a byte no UTF-8 text holds.
+    unreadable[Buffer.from(unreadable).indexOf('spoiled')] = 0xff
+    expect(() => packedPasses.merge([unreadable, holding(['fine'])])).not.toThrow()
+
+    const room = holding(['x'.repeat(500)])
+    const state = roomStateFromSaved(Y.convertUpdateFormatV2ToV1(room), [])
+    expect(state.read(unreadable)).toBeNull()
+    expect(() => state.compactWith(unreadable)).toThrow()
+    expect(state.encode()).toEqual(room)
   })
 })

@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 
 import { createCloudRelayJoin } from '@open-pencil/cloud/client'
 import { RELAY_PATH, type DocumentPermission } from '@open-pencil/cloud/contract'
-import { attachCollaborationRelay } from '@open-pencil/cloud/runtime/node'
+import { attachCollaborationRelay, compressSyncReply } from '@open-pencil/cloud/runtime/node'
 import {
   createCollaborationRelay,
   signCollaborationTicket,
@@ -45,7 +45,8 @@ export async function startTestRelay() {
     store,
     maximumMessageBytes: 1_048_576,
     maximumConnectionsPerRoom: 10,
-    persistDelayMs: 0
+    persistDelayMs: 0,
+    compressSyncReply
   })
   const server = createServer()
   const attached = attachCollaborationRelay(server, relay, 1_048_576)

@@ -6,6 +6,8 @@ import {
 import { jwtVerify } from 'jose'
 import * as v from 'valibot'
 
+import type { RelayErrorIds } from './options'
+
 const relayClaimsSchema = v.object({
   documentId: v.pipe(v.string(), v.uuid()),
   roomId: v.string(),
@@ -46,6 +48,11 @@ export async function authorizeRelayTicket(
     principal: claims.principal,
     expiresAt: claims.exp * 1000
   }
+}
+
+/** A verified ticket's document, and its person when they signed in rather than came as a guest. */
+export function ticketIds({ documentId, principal }: RelayAuthorization): RelayErrorIds {
+  return principal.kind === 'user' ? { documentId, userId: principal.userId } : { documentId }
 }
 
 export function principalKey(principal: CollaborationPrincipal): string {

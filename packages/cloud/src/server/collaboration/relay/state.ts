@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 
-import { encodeSyncReplyFromUpdate } from '@open-pencil/collab'
+import { packedPasses, type RoomPasses } from './passes'
 
 /**
  * A room's document as the relay holds it: encoded V2 updates, never a `Y.Doc`. A document's
@@ -32,8 +32,8 @@ export type RoomState = {
   encode(): Uint8Array
   /** Which updates the room holds, as a state vector. */
   stateVector(): Uint8Array
-  /** What the room holds that a peer with `stateVector` lacks, compressed as sync replies travel. */
-  syncReply(stateVector: Uint8Array): Uint8Array
+  /** What the room holds that a peer with `stateVector` lacks, as one V2 update. */
+  missing(stateVector: Uint8Array): Uint8Array
   /**
    * Takes an editor's whole document in place of the room's when it is smaller, adding whatever the
    * room holds that the editor's copy lacks, deletions included, so nothing the room has is lost.
@@ -44,16 +44,18 @@ export type RoomState = {
 }
 
 /** The room's state from its saved V1 snapshot and the V1 updates logged after it. */
-export function roomStateFromSaved(snapshot: Uint8Array | null, updates: Uint8Array[]): RoomState {
-  const [first, ...rest] = snapshot ? [snapshot, ...updates] : updates
+export function roomStateFromSaved(
+  snapshot: Uint8Array | null,
+  updates: Uint8Array[],
+  passes: RoomPasses = packedPasses
+): RoomState {
+  const saved = snapshot ? [snapshot, ...updates] : updates
   // A document with nothing in it, made here: a Worker may not make one while its module loads.
-  if (!first) return createRoomState(Y.encodeStateAsUpdateV2(new Y.Doc()))
-  // One merge first, so the conversion holds one copy of the room beside its result.
-  const merged = rest.length === 0 ? first : Y.mergeUpdates([first, ...rest])
-  return createRoomState(Y.convertUpdateFormatV1ToV2(merged))
+  if (saved.length === 0) return createRoomState(Y.encodeStateAsUpdateV2(new Y.Doc()), passes)
+  return createRoomState(passes.load(saved), passes)
 }
 
-export function createRoomState(initial: Uint8Array): RoomState {
+function createRoomState(initial: Uint8Array, passes: RoomPasses): RoomState {
   /** The room as of the last merge, and the updates since, merged in only when something reads it. */
   let base = initial
   let recent: Uint8Array[] = []
@@ -69,7 +71,7 @@ export function createRoomState(initial: Uint8Array): RoomState {
 
   function encode(): Uint8Array {
     if (recent.length > 0) {
-      replace(Y.mergeUpdatesV2([base, ...recent]))
+      replace(passes.merge([base, ...recent]))
       recent = []
     }
     return base
@@ -77,7 +79,7 @@ export function createRoomState(initial: Uint8Array): RoomState {
 
   function stateVector(): Uint8Array {
     const current = encode()
-    held ??= Y.encodeStateVectorFromUpdateV2(current)
+    held ??= passes.stateVector(current)
     return held
   }
 
@@ -117,22 +119,22 @@ export function createRoomState(initial: Uint8Array): RoomState {
     },
     encode,
     stateVector,
-    syncReply: (stateVector) => encodeSyncReplyFromUpdate(encode(), stateVector),
+    missing(stateVector) {
+      const current = encode()
+      // A peer that holds nothing lacks the whole room, so there is nothing to compare.
+      if (Y.decodeStateVector(stateVector).size === 0) return current
+      return passes.missing(current, stateVector)
+    },
     compactWith(document) {
       const current = encode()
       if (document.byteLength >= current.byteLength) return false
-      const missing = Y.diffUpdateV2(current, Y.encodeStateVectorFromUpdateV2(document))
-      const next = Y.mergeUpdatesV2([document, missing])
+      // Yjs reads the editor's copy whole here, its values too, since the room's own passes
+      // carry a value over unread.
+      const copied = Y.encodeStateVectorFromUpdateV2(document)
+      const next = passes.merge([document, passes.missing(current, copied)])
       if (next.byteLength >= current.byteLength) return false
       replace(next)
       return true
     }
   }
 }
-
-/** A room's state as its store saves it: one V1 update, the format rooms were always saved in. */
-export const savedState = (state: RoomState) => Y.convertUpdateFormatV2ToV1(state.encode())
-
-/** Updates as the room's log keeps them: one V1 update for each save. */
-export const savedUpdates = (updates: Uint8Array[]) =>
-  Y.convertUpdateFormatV2ToV1(Y.mergeUpdatesV2(updates))

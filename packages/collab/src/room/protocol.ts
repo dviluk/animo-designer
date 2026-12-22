@@ -40,12 +40,10 @@ export function encodeSyncReply(document: Y.Doc, stateVector: Uint8Array): Uint8
 }
 
 /**
- * The sync reply for a peer with `stateVector`, from a document held as one encoded V2 update
- * rather than a `Y.Doc`, as the Cloud relay holds rooms.
+ * Makes a sync reply of an encoded V2 update, for a peer that holds rooms encoded rather than as a
+ * `Y.Doc`, as the Cloud relay does.
  */
-export function encodeSyncReplyFromUpdate(update: Uint8Array, stateVector: Uint8Array): Uint8Array {
-  return deflateSync(Y.diffUpdateV2(update, stateVector))
-}
+export { deflateSync as compressSyncReply }
 
 /**
  * Compressed input is inflated this much at a time, so a reply stops within a step of passing

@@ -11,7 +11,12 @@ import {
   type RelayServerFrame
 } from '#cloud/contract'
 import { attachCollaborationRelay } from '#cloud/runtime/node'
+import { compressSyncReply, snapshotChecksum } from '#cloud/runtime/node/relay'
 import { createCollaborationRelay } from '#cloud/server'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { fromUint8Array } from 'js-base64'
+
+import { decodeRoomUpdate } from '@open-pencil/collab'
 
 const cleanups: (() => Promise<void>)[] = []
 
@@ -120,5 +125,21 @@ describe('Node collaboration relay listener', () => {
     client.socket.send(new Uint8Array(4_096))
     // ws refuses the frame with 1009 under Node; Bun's ws ignores maxPayload and the relay refuses it.
     expect([1009, RELAY_CLOSE.messageTooLarge]).toContain(await client.closed)
+  })
+
+  // The smallest update, one compressed whole, and ones compressed in two parts and in four.
+  for (const size of [2, 200_000, 9_000_000, 40_000_001]) {
+    test(`compresses a sync reply of ${size} bytes as an editor inflates it`, async () => {
+      const update = new Uint8Array(size).map((_, index) => (index * index) % 251)
+      const reply = await compressSyncReply(update)
+      expect(reply.byteLength).toBeLessThan(size / 2 + 10)
+      const inflated = decodeRoomUpdate(reply, { limit: size, compressed: true })
+      expect(inflated && Buffer.compare(inflated, update)).toBe(0)
+    })
+  }
+
+  test('checks a snapshot with the sum the state store makes itself', () => {
+    const snapshot = new Uint8Array(1_000).map((_, index) => index)
+    expect(snapshotChecksum(snapshot)).toBe(fromUint8Array(sha256(snapshot)))
   })
 })

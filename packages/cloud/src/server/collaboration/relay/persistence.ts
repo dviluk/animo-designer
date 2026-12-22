@@ -67,13 +67,17 @@ function snapshotKey(room: CollaborationRoomIdentity): string {
   return `collaboration/${room.documentId}/${room.roomEpoch}/${crypto.randomUUID()}.yjs`
 }
 
+const portableChecksum = (bytes: Uint8Array) => fromUint8Array(sha256(bytes))
+
 /**
  * A store keeping each room's snapshot as a file in the object store and the updates logged after
- * it in the database, so the database holds only what changed since the last snapshot.
+ * it in the database, so the database holds only what changed since the last snapshot. `checksumOf`
+ * gives a snapshot's SHA-256 in base64, which a runtime may have a faster way to.
  */
 export function createCollaborationStateStore(
   database: Kysely<CloudDatabase>,
-  objects: Pick<ObjectStore, 'write' | 'read'>
+  objects: Pick<ObjectStore, 'write' | 'read'>,
+  checksumOf: (bytes: Uint8Array) => string = portableChecksum
 ): CollaborationStateStore {
   return {
     async load(room) {
@@ -125,7 +129,7 @@ export function createCollaborationStateStore(
       // removes; none is ever deleted while a room might still point at it.
       const snapshotObjectId = crypto.randomUUID()
       const objectKey = snapshotKey(room)
-      const checksum = fromUint8Array(sha256(state))
+      const checksum = checksumOf(state)
       await database
         .insertInto('storageObject')
         .values({
