@@ -1,4 +1,5 @@
 import type { RoomEditor } from '@open-pencil/collab'
+import { holdEdits } from '@open-pencil/core'
 
 import type { EditorStore } from '@/app/editor/active-store'
 
@@ -15,6 +16,7 @@ export function collabEditor(store: EditorStore): RoomEditor {
     refreshDocumentSettings: () => store.refreshDocumentSettings(),
     isPagePending: (pageId) => store.isPagePending(pageId),
     adoptChanges: (apply) => store.adoptChanges(apply),
+    holdEdits: () => holdEdits(store.graph),
     get currentPageId() {
       return store.state.currentPageId
     },

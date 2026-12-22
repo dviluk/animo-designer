@@ -83,6 +83,7 @@ export type {
   TextReachUndoChange,
   UndoChange
 } from './history/step'
+export { holdEdits, type HeldEdits } from './history/held-edits'
 export type { PageSnapshot } from './history/snapshot/page'
 export { graphFromDocumentChange, graphFromPageSnapshot } from './history/snapshot/graph'
 export type { ClipboardPayload, ClipboardSnapshot, CopyOptions } from './clipboard/copy'

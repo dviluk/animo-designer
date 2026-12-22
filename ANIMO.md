@@ -1,10 +1,10 @@
 # animo-designer: what this fork changes, and how its server image is built
 
 `dviluk/animo-designer` mirrors `open-pencil/open-pencil` for one self-hosted Cloud server on one of our own machines.
-It carries fourteen small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
-and ten with none: the fifth, sixth, eighth, tenth, eleventh, thirteenth and fourteenth are fixes, the seventh raises a
-limit, the ninth keeps the pages from naming this server to other sites, and the twelfth sends nothing to upstream's
-analytics or error reports, whatever a build or the server's settings say.
+It carries fifteen small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
+and eleven with none: the fifth, sixth, eighth, tenth, eleventh, thirteenth, fourteenth and fifteenth are fixes, the
+seventh raises a limit, the ninth keeps the pages from naming this server to other sites, and the twelfth sends nothing
+to upstream's analytics or error reports, whatever a build or the server's settings say.
 Everything else of ours lives outside this repository: the server's compose and settings files, its data folders and its
 secrets.
 
@@ -273,12 +273,11 @@ secrets.
     `packages/collab/src/graph-sync.ts`).
 - **Why we change it:** every open of a design added a revision with nothing changed.
 - **What it does:** both go to the room under `FILE_LOAD_ORIGIN` too. The graph's sync marks a flush that holds only
-  derived layout (`isApplyingDerivedLayout`), and keeps what the stored document brought before the room's root was
-  known apart from the person's edits (`heldBackStored`). When the root arrives, both join in one write, which counts
-  as an edit only when the person edited meanwhile. A real edit counts as before.
+  derived layout (`isApplyingDerivedLayout`). A load made while the room was on its way waits for the room and is
+  settled with it then, apart from the person's edits (the fifteenth change). A real edit counts as before.
 - **The setting:** none; this is a fix. If upstream fixes it, take theirs and drop this change.
-- **The files:** `packages/collab/src/graph-sync.ts` (`stored` in `bindCollabGraphEvents`, `heldBackStored` and
-  `syncLocalEdit`'s `stored` in `createYjsGraphSync`), `tests/integration/collab/cloud/opening.test.ts` (three cases,
+- **The files:** `packages/collab/src/graph-sync.ts` (`stored` in `bindCollabGraphEvents` and `syncLocalEdit`'s
+  `stored` in `createYjsGraphSync`), `tests/integration/collab/cloud/opening.test.ts` (three cases,
   and two that guard the other way: an edit made in the same flush as a page's layers, and one made while the room
   is on its way, still count and are written for upload), and `tests/helpers/collab/cloud.ts` (`heldJoin`,
   `forgetSavedCopy`).
@@ -321,8 +320,9 @@ secrets.
     `src/app/cloud/rooms/live.ts`), so its reader still holds the older file. When someone edits there, the window's
     save can still take a page the room holds no layers for from that older file. Reading the newer version before
     joining would close that, but a window with unsaved offline edits needs a choice made for them first.
-  - Until then, what the person drew on the pages of the window's own copy, offline or while the room was on its way,
-    is dropped when the window follows the room. It never reached the room or a save before this change either.
+  - Until then, what the person drew offline on the pages of the window's own copy is dropped when the window follows
+    the room, on every page the room holds. It never reached the room or a save before this change either. What they
+    edit while the room is on its way is kept by the fifteenth change.
   - The name is not this change's. That revision's file also named the design as it was before its approval (its
     `meta.json`, never the server's name for it). One way to that, read but not run: a window a restore moves reloads
     the restored version under the name it showed (`reloadStorageDocumentInTab`, `src/app/tabs/open/storage.ts`), and
@@ -414,6 +414,49 @@ secrets.
   `src/app/cloud/versions/actions.ts` (`unchangedVersionName`), `src/components/cloud/versions/CloudVersionDialog.vue`,
   the message `versionUnchanged` in `packages/vue/src/i18n/messages/cloud/editor.ts` and each locale's
   `cloud/editor.json`, and the test in `packages/cloud/tests/integration/server/documents/versions.test.ts`.
+
+## The fifteenth change: a window that meets its room late takes nothing from it, and loses nothing
+
+- **What upstream does:** a design opens from its file, and its room arrives later: after the first page shows, and
+  again when a restore or a removed share moves the design to a new room. Three things went wrong in between:
+  - An edit made meanwhile was sent as the whole layer, from the file's copy. It overwrote whatever someone else had
+    changed on that layer without saving yet: a rename put their new width back.
+  - A page only read meanwhile was sent the same way, and overwrote their unsaved changes on it with nobody editing.
+  - A page shown before the room opened, which no window had sent the room, was emptied: the window dropped it as a copy
+    the room lacks, and its next save wrote it empty.
+
+  And someone who may only view a design never saw a layer drawn since its file was saved: their window asks whether
+  the layer's page is still to be read (`isPagePending`), the read-only guard refused that as an edit, and the error
+  was swallowed with the room's whole update (`applyRemote`, `packages/collab/src/room/connection.ts`).
+- **Why we change it:** the first three lose work with no warning, and a viewer sees an old design as the current one.
+- **What it does:**
+  - The window records what the person edits while its room is on its way. When the room arrives, those edits come off,
+    the room's copy takes the file's place, and they go back on top, each writing only the fields and the places it
+    changed. A layer they drew is sent whole. An edit of a layer someone else deleted does nothing, and a layer drawn
+    inside one moves to its page.
+  - A page loaded meanwhile waits for the room and is settled with it as any later load is: the room's copy wins.
+  - A page shown before the room opened, which the room lacks, is sent as one shown later is. A viewer keeps it on
+    screen and sends nothing.
+  - An undo, of these edits or of any other, puts back only its own marks of edited fields
+    (`source.editedFields`). A save writes an unmarked field as the file had it, so undoing a rename made the save drop
+    a width someone else had set since.
+  - The read-only guard lets `isPagePending` through, as the read it is.
+- **The limits:**
+  - A window left on an older version also sends the pages it had open that the room lacks, as it already did for a page
+    it shows after joining. A window can't tell that it is older when it joins: its ticket names no version, and the
+    window doesn't keep which one it read. Reading the newer version before joining would close it (the tenth change's
+    first limit).
+  - Two windows that open a design at the same moment on an empty room can still both send it.
+- **The setting:** none; this is a fix. Upstream's branch `fix/room-internal-page-layers` holds a load back the same way
+  (`heldBackLoads`), and leaves the other two. If upstream fixes them, take theirs and drop this change.
+- **The files:** `packages/core/src/editor/history/held-edits.ts` (new), `document-change.ts` and `restore.ts`
+  (`restoredMarks`) beside it, `packages/collab/src/room/session.ts` (`followRoom`, `sendEdits`),
+  `packages/collab/src/graph-sync.ts` (`takeHeldBackLoads`, `loadBeforeRoom`, `dropLayersOutsideRoom`),
+  `packages/collab/src/file-pages.ts`, `src/app/collab/editor.ts`, and `isPagePending` in
+  `packages/core/src/editor/read-only/actions.ts`.
+- **The tests:** `tests/integration/collab/cloud/held-edits.test.ts`, `shown-pages.test.ts` and `viewer.test.ts`, with
+  `tests/helpers/collab/two-pages.ts`, and two undo cases in
+  `packages/core/tests/editor/history/concurrent.test.ts`.
 
 ## What still reaches outside
 

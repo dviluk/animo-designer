@@ -12,6 +12,7 @@ import {
   createFileLoad,
   createHeldBackLayers,
   isFileLoadEmpty,
+  markedPages,
   markRoomPages,
   settleFileLoad,
   type FileLoad,
@@ -38,7 +39,6 @@ import {
   createSharedTree,
   isLocalEditEmpty,
   keepSharedLayers,
-  mergeLocalEdit,
   pageOf,
   recordLocalLayers,
   writeLocalPlacement,
@@ -260,13 +260,8 @@ export function createYjsGraphSync({
   onApplied
 }: YjsGraphSyncOptions) {
   let shared: SharedTree | null = null
-  /** Edits made before this peer knew the room's root, which the room did not take. */
-  let heldBack = createLocalEdit()
-  /**
-   * What the stored document brought meanwhile, pages a load read and the layout derived from
-   * them: no edit, so the room's saves don't count it once it joins.
-   */
-  let heldBackStored = createLocalEdit()
+  /** Loads from the file made before this peer knew the room's root, settled with the room then. */
+  let heldBackLoads: FileLoad[] = []
   /** The room's layers on pages this peer has not loaded from its file yet. */
   const waiting = createHeldBackLayers()
   const isPagePending = (pageId: string | undefined) =>
@@ -312,7 +307,6 @@ export function createYjsGraphSync({
     const ynodes = getYnodes()
     if (!ydoc || !ynodes) return
     const tree = sharedTreeOf(ydoc)
-    if (tree.rootId === null) mergeLocalEdit(stored ? heldBackStored : heldBack, edit)
     const origin = stored ? FILE_LOAD_ORIGIN : null
     setSuppressYjsEvents(true)
     try {
@@ -383,8 +377,7 @@ export function createYjsGraphSync({
         claimRoot(ydoc.getMap('meta'), graph.rootId)
         markTreeFormat(ydoc.getMap('meta'))
       })
-      heldBack = createLocalEdit()
-      heldBackStored = createLocalEdit()
+      heldBackLoads = []
       recordLocalLayers(sharedTreeOf(ydoc), ynodes, ydoc.getMap('meta'), ynodes.keys())
     } catch (error) {
       logCollabSyncError('Failed to sync document', error)
@@ -394,10 +387,8 @@ export function createYjsGraphSync({
   }
 
   function applyYjsToGraph(events: Y.YEvent<Y.Map<unknown>>[]) {
-    const editor = getEditor()
-    const ydoc = getYdoc()
     const ynodes = getYnodes()
-    if (!ydoc || !ynodes) return
+    if (!ynodes) return
     const changed = new Set<string>()
     const deleted = new Set<string>()
     for (const event of events) {
@@ -413,7 +404,20 @@ export function createYjsGraphSync({
       const [nodeId] = event.path
       if (typeof nodeId === 'string') changed.add(nodeId)
     }
+    applyLayers(changed, deleted)
+  }
 
+  /** Brings the graph to the room's whole document, as its layers' own changes would. */
+  function applyRoom() {
+    applyLayers(new Set(getYnodes()?.keys()), new Set())
+  }
+
+  /** Applies the room's copy of the layers it changed, and removes those it deleted. */
+  function applyLayers(changed: ReadonlySet<string>, deleted: ReadonlySet<string>) {
+    const editor = getEditor()
+    const ydoc = getYdoc()
+    const ynodes = getYnodes()
+    if (!ydoc || !ynodes) return
     const roomRoot = readRoot(ydoc.getMap('meta'))
     for (const nodeId of changed) {
       const ynode = ynodes.get(nodeId)
@@ -499,9 +503,11 @@ export function createYjsGraphSync({
     const ydoc = getYdoc()
     const ynodes = getYnodes()
     if (!ydoc || !ynodes) return null
-    // Before this peer follows the room's root, a load is an edit like any other.
+    // Before this peer knows the room's document, the load waits to be settled with it: sent
+    // now, the file's copy would overwrite what peers changed of the same layers.
     if (sharedTreeOf(ydoc).rootId === null) {
-      return { fromRoom: [], dropped: [], newInstances: [], send: load.edit, sentPages: [] }
+      heldBackLoads.push(load)
+      return null
     }
     const outcome = settleFileLoad(graph, ydoc, ynodes, load)
     /** Layers whose room copy differs from the file's, whose components instances must follow. */
@@ -564,23 +570,52 @@ export function createYjsGraphSync({
   }
 
   /**
-   * Writes the edits made before the room's root was known, once this peer's document follows
-   * that root, as a stored document's tab does: what was drawn while the room loaded joins it.
+   * The loads from the file made before the room's root was known, to settle with the room once
+   * this peer's document follows that root, as any later load is: the room's copy of a layer
+   * wins, and what the room lacks is sent as loaded.
    */
-  function syncHeldBackEdits() {
+  function takeHeldBackLoads(): FileLoad[] {
     const ydoc = getYdoc()
     const rootId = ydoc ? readRoot(ydoc.getMap('meta')) : undefined
-    if (!ydoc || rootId === undefined) return
-    if (isLocalEditEmpty(heldBack) && isLocalEditEmpty(heldBackStored)) return
+    if (!ydoc || rootId === undefined) return []
     const tree = sharedTreeOf(ydoc)
     if (tree.rootId === null) tree.setRoot(rootId)
-    // One write, so a layer the person edited and a load also brought counts as the edit it is.
-    const edit = heldBack
-    const stored = isLocalEditEmpty(edit)
-    mergeLocalEdit(edit, heldBackStored)
-    heldBack = createLocalEdit()
-    heldBackStored = createLocalEdit()
-    syncLocalEdit(edit, stored)
+    const loads = heldBackLoads
+    heldBackLoads = []
+    return loads
+  }
+
+  /** The room's pages whose layers this peer read from its file and no peer has sent. */
+  function unsentPages(): string[] {
+    const ydoc = getYdoc()
+    const ynodes = getYnodes()
+    if (!ydoc || !ynodes) return []
+    const held = markedPages(ydoc)
+    return getEditor()
+      .graph.getPages(true)
+      .map((page) => page.id)
+      .filter((id) => ynodes.has(id) && !held.has(id) && !isPagePending(id))
+  }
+
+  /**
+   * What this peer read from its file before it opened the room, on pages no peer has sent, as
+   * one load to settle with the room. `created` are layers drawn here, not read.
+   */
+  function loadBeforeRoom(created: ReadonlySet<string> = new Set()): FileLoad {
+    const load = createFileLoad()
+    const graph = getEditor().graph
+    const add = (parentId: string) => {
+      for (const id of graph.getNode(parentId)?.childIds ?? []) {
+        if (created.has(id)) continue
+        load.created.add(id)
+        add(id)
+      }
+    }
+    for (const id of unsentPages()) {
+      load.pages.add(id)
+      add(id)
+    }
+    return load
   }
 
   /**
@@ -589,21 +624,37 @@ export function createYjsGraphSync({
    * already has would otherwise sit beside the room's own. `ownRootId` is the root the tab's own
    * copy had: once the room's root replaced it, the pages under it go too, or a save that patches
    * the opened file would keep them beside the room's. That root stays, as the file's document.
+   * `created` are layers drawn here that the room is about to get, which stay: on their page, when
+   * the layer they were drawn in goes. So does a page no peer has sent, which a read-only peer
+   * read and keeps to itself: that the room lacks its layers says nothing of them.
    */
-  function dropLayersOutsideRoom(ownRootId?: string) {
+  function dropLayersOutsideRoom(ownRootId?: string, created: ReadonlySet<string> = new Set()) {
     const graph = getEditor().graph
     const ynodes = getYnodes()
     if (!ynodes) return
     const outside: string[] = []
+    const unsent = new Set(unsentPages())
     const visit = (id: string) => {
+      if (unsent.has(id)) return
       for (const childId of graph.getNode(id)?.childIds ?? []) {
+        if (created.has(childId)) continue
         if (ynodes.has(childId)) visit(childId)
         else outside.push(childId)
       }
     }
+    const keepCreated = (id: string, pageId: string) => {
+      for (const child of graph.getChildren(id)) {
+        if (created.has(child.id)) graph.reparentNode(child.id, pageId)
+        else keepCreated(child.id, pageId)
+      }
+    }
     visit(graph.rootId)
     if (ownRootId !== undefined && ownRootId !== graph.rootId) visit(ownRootId)
-    for (const id of outside) graph.deleteNode(id)
+    for (const id of outside) {
+      const pageId = pageOf(graph, id)
+      if (created.size > 0 && pageId !== undefined && ynodes.has(pageId)) keepCreated(id, pageId)
+      graph.deleteNode(id)
+    }
     // The page the tab was on may have been the file's own; it moves to one of the room's.
     if (outside.length > 0) onApplied?.()
   }
@@ -613,7 +664,9 @@ export function createYjsGraphSync({
     syncLocalEdit,
     syncAllNodesToYjs,
     applyYjsToGraph,
-    syncHeldBackEdits,
+    applyRoom,
+    takeHeldBackLoads,
+    loadBeforeRoom,
     dropLayersOutsideRoom,
     settleLoad,
     syncLoadedInstances,

@@ -229,6 +229,27 @@ function restoredPluginData(states: FieldStates, side: Side): unknown {
   return [...restoredEntries(live, before, after, side, 1).values()]
 }
 
+/**
+ * The marks of edited fields a layer takes back on `side`: only the ones the edit set or cleared,
+ * so the field someone else edited since stays marked. A save writes an unmarked field as the
+ * file had it. A field that keeps part of someone else's change, by `isWhole`, stays marked too.
+ */
+function restoredMarks(
+  live: string[],
+  states: Record<Side, string[]>,
+  side: Side,
+  isWhole: (field: string) => boolean
+): string[] {
+  const recorded = states[side]
+  const other = states[side === 'before' ? 'after' : 'before']
+  const dropped = other.filter((field) => !recorded.includes(field))
+  // With nothing changed since, the recorded marks come back in their own order.
+  if (isEqual(live, other) && dropped.every(isWhole)) return structuredClone(recorded)
+  const cleared = new Set(dropped.filter(isWhole))
+  const set = recorded.filter((field) => !other.includes(field))
+  return uniq([...live.filter((field) => !cleared.has(field)), ...set])
+}
+
 function restoreLayer(graph: SceneGraph, update: LayerUpdate, side: Side): void {
   const node = graph.getNode(update.id)
   if (!node) return
@@ -246,6 +267,17 @@ function restoreLayer(graph: SceneGraph, update: LayerUpdate, side: Side): void 
     changes.source = {
       ...withChanges(node.source, update.source, side),
       fig: withChanges(node.source.fig, update.fig, side)
+    }
+    const before = update.source?.before.editedFields
+    const after = update.source?.after.editedFields
+    if (before && after) {
+      const recorded = update.fields?.[side] ?? {}
+      changes.source.editedFields = restoredMarks(
+        node.source.editedFields,
+        { before, after },
+        side,
+        (field) => isEqual(Reflect.get(changes, field), Reflect.get(recorded, field))
+      )
     }
   }
   if (node.id === graph.rootId) {

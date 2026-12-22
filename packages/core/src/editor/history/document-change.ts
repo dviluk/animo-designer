@@ -157,7 +157,7 @@ function withCommentsOf(root: SceneNode, live: SceneNode): SceneNode {
  * (`materialize-instance.ts` in `@open-pencil/fig`), so sharing them is safe; the graph edits
  * child lists, source metadata, and override maps in place, so those are copied.
  */
-function captureNode(node: SceneNode): SceneNode {
+export function captureNode(node: SceneNode): SceneNode {
   const { source, instanceOverrides } = node
   return {
     ...node,
@@ -179,7 +179,7 @@ function storeLayer(node: SceneNode): StoredLayer {
  * A layer and its ancestors, nearest first. Like `SceneGraph.closest`, the walk visits at most as
  * many layers as there are, so a parent cycle in bad data cannot hang it.
  */
-function* lineage(nodes: Lookup, id: string): Generator<SceneNode> {
+export function* lineage(nodes: Lookup, id: string): Generator<SceneNode> {
   let node = nodes.get(id)
   for (let steps = 0; node && steps < nodes.size; steps++) {
     yield node
@@ -493,13 +493,15 @@ export function isEmptyDocumentChange(change: DocumentChange): boolean {
 /**
  * The change of an edit already made, from the state before it of each layer it touched, as a
  * drag that writes as it goes records once it lands: `previous` holds those layers as they were,
- * including the parents of a layer it moved between them, with their child lists then.
+ * including the parents of a layer it moved between them, with their child lists then. `placed`
+ * says which layers it put somewhere itself, so replaying the change moves no others.
  */
 export function documentChangeFromStates(
   graph: SceneGraph,
   pageId: string,
   previous: ReadonlyMap<string, SceneNode>,
-  createdIds: Iterable<string> = []
+  createdIds: Iterable<string> = [],
+  placed?: ReadonlySet<string>
 ): DocumentChange {
   const created = new Set(createdIds)
   const lookup: Lookup = {
@@ -507,10 +509,8 @@ export function documentChangeFromStates(
     size: graph.nodes.size
   }
   const ids = new Set([...previous.keys(), ...created])
-  return buildDocumentChange(graph, pageId, ids, lookup, created, {
-    variables: [],
-    collections: []
-  })
+  const records: RecordChanges = { variables: [], collections: [] }
+  return buildDocumentChange(graph, pageId, ids, lookup, created, records, placed)
 }
 
 /** One layer's fields before an edit already made, which `documentChangeFromFields` records. */

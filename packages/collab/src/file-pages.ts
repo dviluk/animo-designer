@@ -44,7 +44,7 @@ export function markRoomPages(ydoc: Y.Doc, pageIds: Iterable<string>): void {
  * some layers in the room is not one of them: a page's load also brings in the components it
  * uses from other pages, and sharing a document sends those with it.
  */
-function markedPages(ydoc: Y.Doc): Set<string> {
+export function markedPages(ydoc: Y.Doc): Set<string> {
   return new Set(roomPages(ydoc).keys())
 }
 

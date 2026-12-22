@@ -5,6 +5,7 @@ import { isAbortError } from '@open-pencil/std/errors'
 
 import { bindDocumentSync, roomDocumentData } from '../document/sync'
 import type { CollabEditor } from '../editor'
+import { isFileLoadEmpty, type FileLoad } from '../file-pages'
 import { bindCollabGraphEvents, createYjsGraphSync, registerYjsObservers } from '../graph-sync'
 import type { YRecords } from '../records'
 import { trackRoomSaves, type RoomSaves } from '../saves'
@@ -15,10 +16,21 @@ import {
   writeRoomName,
   type YNodes
 } from '../shared-tree/fields'
+import { createLocalEdit, mergeLocalEdit } from '../shared-tree/sync'
 import { bindVariableSync } from '../variables'
 import { connectCollabRoom, type CollabRoomConnection } from './connection'
 import { bindRoomImages, type RoomImageStore } from './images'
 import type { JoinCollabRoom } from './transport'
+
+/** Edits an editor recorded, to put on top of the room's copy of its document. */
+export interface HeldEdits {
+  /** The layers the edits added, which stay in the graph while the rest is undone. */
+  readonly created: ReadonlySet<string>
+  /** Puts what the edits changed, moved, or removed back as it was before them. */
+  undo(): void
+  /** Puts the edits back over what the graph holds by now, only what each one changed. */
+  redo(): void
+}
 
 /**
  * What a room needs of the editor that shows its document, beyond what keeps the graph in step:
@@ -27,6 +39,11 @@ import type { JoinCollabRoom } from './transport'
 export interface RoomEditor extends CollabEditor {
   /** Applies changes the document already has elsewhere, such as the room's, as no edit. */
   adoptChanges(apply: () => void): void
+  /**
+   * Records the edits made until the returned function ends the recording, which gives nothing
+   * when they changed nothing. Without it, what is edited while the room is on its way stays here.
+   */
+  holdEdits?(): () => HeldEdits | null
   /** The page the editor shows now. */
   readonly currentPageId: string
   switchPage(pageId: string): Promise<void>
@@ -187,6 +204,9 @@ export function openCollabRoom({
       suppressGraphSync = suppressed
     }
   }
+  /** `takeFromRoom` for layers, which hold what their peers' edits derived already. */
+  const takeLayers = (apply: () => void) =>
+    editor.graph.applyPeerChangesDuring(() => takeFromRoom(apply))
   const documentSync = bindDocumentSync({
     editor,
     ydoc,
@@ -210,6 +230,8 @@ export function openCollabRoom({
   let savedCopyLoaded = openSavedCopy === undefined
   /** Whether an editor that holds a stored document has given way to the room's copy of it. */
   let followsRoom = false
+  /** Ends the recording of what the person edits while the room is on its way. */
+  let stopHolding = holdsDocument ? editor.holdEdits?.() : undefined
   let disposed = false
 
   const sync = createYjsGraphSync({
@@ -224,6 +246,68 @@ export function openCollabRoom({
     onApplied: followRoomPages(editor, report)
   })
 
+  function takeHeldEdits(): HeldEdits | null {
+    const edits = stopHolding?.() ?? null
+    stopHolding = undefined
+    return edits
+  }
+
+  /**
+   * Gives the room's copy of the document the place of the file's. What the person edited while
+   * the room was on its way comes off first and goes back on top, so the room gets what those
+   * edits changed and keeps the rest of what its peers did to the same layers.
+   */
+  function followRoom() {
+    const held = takeHeldEdits()
+    const edits = editor.isReadOnly() ? null : held
+    const loads = sync.takeHeldBackLoads()
+    if (edits || loads.length > 0) {
+      takeLayers(() => {
+        edits?.undo()
+        sync.applyRoom()
+      })
+      for (const load of loads) syncFileLoad(load)
+    }
+    // A page shown before the room opened reaches it as one shown later does.
+    const shown = sync.loadBeforeRoom(edits?.created)
+    if (!isFileLoadEmpty(shown)) syncFileLoad(shown)
+    takeFromRoom(() => sync.dropLayersOutsideRoom(ownRootId, edits?.created))
+    if (edits) sendEdits(edits)
+  }
+
+  /** Puts recorded edits back over the room's document and sends them to it as one edit. */
+  function sendEdits(edits: HeldEdits) {
+    const edit = createLocalEdit()
+    const stopCollecting = bindCollabGraphEvents({
+      editor,
+      getYdoc: () => ydoc,
+      getYnodes: () => ynodes,
+      getSuppressGraphSync: () => false,
+      syncLocalEdit: (redone) => mergeLocalEdit(edit, redone)
+    })
+    // The document already counts them as edits, from when the person made them.
+    takeFromRoom(() => edits.redo())
+    stopCollecting()
+    for (const id of edits.created) {
+      edit.changed.add(id)
+      edit.placed.add(id)
+    }
+    sync.syncLocalEdit(edit)
+  }
+
+  /** Settles a load from the editor's file with the room, and sends what the room lacks. */
+  function syncFileLoad(load: FileLoad) {
+    const settled: { outcome: ReturnType<typeof sync.settleLoad> } = { outcome: null }
+    // The room's copy is no edit in progress here, such as an agent's that awaits a call.
+    takeLayers(() => {
+      settled.outcome = sync.settleLoad(load)
+    })
+    if (!settled.outcome) return
+    sync.syncLoadedInstances(settled.outcome)
+    // A read-only peer settles the load for itself and sends none of it.
+    if (!editor.isReadOnly()) sync.sendLoad(settled.outcome)
+  }
+
   function refreshDocument() {
     if (disposed) return
     const rootId = readRoot(meta)
@@ -233,12 +317,9 @@ export function openCollabRoom({
     if (holdsDocument && hasDocument && rootId !== undefined && !followsRoom) {
       followsRoom = true
       const suppressed = suppressGraphSync
-      suppressGraphSync = true
+      suppressGraphSync = false
       try {
-        // What the person drew on the room's pages while the room loaded is theirs; the rest, the
-        // pages of the editor's own copy among it, is the file's copy.
-        sync.syncHeldBackEdits()
-        adopt(() => sync.dropLayersOutsideRoom(ownRootId))
+        followRoom()
       } finally {
         suppressGraphSync = suppressed
       }
@@ -302,24 +383,7 @@ export function openCollabRoom({
     getYnodes: () => (disposed ? null : ynodes),
     getSuppressGraphSync: () => suppressGraphSync,
     syncLocalEdit: sync.syncLocalEdit,
-    syncFileLoad: (load) => {
-      const settled: { outcome: ReturnType<typeof sync.settleLoad> } = { outcome: null }
-      suppressGraphSync = true
-      try {
-        // The room's copy is no edit in progress here, such as an agent's that awaits a call.
-        editor.graph.applyPeerChangesDuring(() =>
-          adopt(() => {
-            settled.outcome = sync.settleLoad(load)
-          })
-        )
-      } finally {
-        suppressGraphSync = false
-      }
-      if (!settled.outcome) return
-      sync.syncLoadedInstances(settled.outcome)
-      // A read-only peer settles the load for itself and sends none of it.
-      if (!editor.isReadOnly()) sync.sendLoad(settled.outcome)
-    }
+    syncFileLoad
   })
 
   return {
@@ -339,6 +403,8 @@ export function openCollabRoom({
       return () => presenceHandlers.delete(handler)
     },
     shareDocument() {
+      // The room gets the document with the person's edits in it.
+      takeHeldEdits()
       // Before the root is claimed, which makes the editor follow the room's document data.
       documentSync.share()
       sync.syncAllNodesToYjs()
@@ -350,6 +416,7 @@ export function openCollabRoom({
     dispose() {
       if (disposed) return
       stopName()
+      takeHeldEdits()
       // Unbinding writes an edit still waiting to be sent, so it runs while the room is open.
       unbindGraphEvents()
       variableSync.dispose()

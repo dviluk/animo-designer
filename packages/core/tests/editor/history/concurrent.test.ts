@@ -65,6 +65,41 @@ describe('undo leaves what someone else changed since', () => {
     expect([...graph.enabledLibraries.keys()]).toEqual(['second'])
   })
 
+  test('the mark of a field edited after a rename, which a save writes the field by', () => {
+    const editor = open()
+    const { graph } = editor
+    const layer = graph.createNode('RECTANGLE', editor.state.currentPageId, { name: 'Card' })
+    layer.source.editedFields = []
+    editor.updateNodeWithUndo(layer.id, { name: 'Card new' })
+    graph.runOutsideEdits(() => graph.updateNode(layer.id, { width: 240 }))
+    const marks = () => graph.getNode(layer.id)?.source.editedFields.toSorted()
+    editor.undoAction()
+    expect(marks()).toEqual(['width'])
+    editor.redoAction()
+    expect(marks()).toEqual(['name', 'width'])
+  })
+
+  test('the mark of a field that keeps a part someone else edited', () => {
+    const editor = open()
+    const { graph } = editor
+    const paint = (opacity: number) => ({
+      type: 'SOLID' as const,
+      color: { r: 0, g: 0, b: 0, a: 1 },
+      opacity,
+      visible: true
+    })
+    const layer = graph.createNode('RECTANGLE', editor.state.currentPageId, {
+      fills: [paint(1), paint(1)]
+    })
+    layer.source.editedFields = []
+    editor.updateNodeWithUndo(layer.id, { fills: [paint(0.5), paint(1)] })
+    graph.runOutsideEdits(() => graph.updateNode(layer.id, { fills: [paint(0.5), paint(0.2)] }))
+    editor.undoAction()
+    const undone = expectDefined(graph.getNode(layer.id))
+    expect(undone.fills.map(({ opacity }) => opacity)).toEqual([1, 0.2])
+    expect(undone.source.editedFields).toEqual(['fills'])
+  })
+
   test('a layer moved to another parent after a reorder of its old one', () => {
     const editor = open()
     const { graph } = editor

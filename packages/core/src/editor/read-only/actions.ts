@@ -49,6 +49,8 @@ export const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   'getVariantOptions',
   'hitTestAtPoint',
   'isInteractiveEditing',
+  // A viewer's window asks it of each layer its room brings.
+  'isPagePending',
   'isStoringShaderFrame',
   'isSyncingComponents',
   'isTopLevel',
