@@ -157,14 +157,11 @@ function followSaver(
       if (!dirty && id) void markUploaded(id)
     }
   )
-  // What the tab takes from the room is no edit of its own; the room says what is unsaved. It
-  // says so after the task, once a tab that seeded the room has called its document saved.
+  // What the tab takes from the room is no edit of its own; the room says what is unsaved.
   onScopeDispose(
-    session.saves.onChange(() =>
-      queueMicrotask(() => {
-        if (saving === true && session.saves.unsaved()) store.markDocumentChanged()
-      })
-    )
+    session.saves.onChange(() => {
+      if (saving === true && session.saves.unsaved()) store.markDocumentChanged()
+    })
   )
   onScopeDispose(
     onStorageWorkspaceEvent((event) => {
@@ -280,9 +277,8 @@ export function openCloudDocumentRoom(
       if (peerId !== RELAY_SERVER_PEER) return
       stopSynced()
       if (!canEdit || session.roomHasDocument()) return
-      session.shareDocument()
       // The tab's document is the stored revision unless it was edited first.
-      if (!store.hasUnsavedChanges()) session.saves.markSaved(session.saves.counts())
+      session.shareDocument({ stored: !store.hasUnsavedChanges() })
     })
     onScopeDispose(stopSynced)
     // Unsure whether the document moved on, the saver waits rather than overwrite a restore.

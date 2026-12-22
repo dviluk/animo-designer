@@ -458,6 +458,13 @@ secrets.
     room, which can be older, and is settled then as any later load is: the room's copy wins.
   - A page shown before the room opened, which the room lacks, is sent as one shown later is. A viewer keeps it on
     screen and sends nothing.
+  - **Two windows that fill one empty room at the same moment,** as when both move to a restored version, or that both
+    first show a page the room lacks, each send every layer of it, and the room keeps one window's copy of each. The
+    other window puts back what was edited in it on those layers: the fields it changed, and where it put them. What
+    was edited before the fill counts too, as it is sent after the file's copy.
+  - Filling a room with the stored version counts as no edit. It was counted and then marked saved, in two messages, so
+    a second window took it for unsaved work and saved a version nobody had made. What was edited before the fill still
+    counts, also in a window that leaves the saving to another and so calls itself saved.
   - An undo puts back only its own marks of edited fields (`source.editedFields`), and only while the field holds what
     its edit left there; a step records that too for a field its edit marked without changing (`LayerUpdate.unchanged`).
     A save writes an unmarked field as the file had it, so undoing a rename made the save drop a width someone else had
@@ -494,7 +501,10 @@ secrets.
     it shows after joining. A window can't tell that it is older when it joins: its ticket names no version, and the
     window doesn't keep which one it read. Reading the newer version before joining would close it (the tenth change's
     first limit).
-  - Two windows that open a design at the same moment on an empty room can still both send it.
+  - When two windows fill one empty room, or first show one page, at the same moment, a layer deleted in the window whose
+    copy goes comes back, and a variable, the design's name or its settings changed there can be lost to the other's.
+    Letting one window alone fill the room would take more: the relay names the windows there and not which may edit, and
+    the first can close before it has sent anything.
 - **The setting:** none; this is a fix. Upstream's branch `fix/room-internal-page-layers` holds a load back the same way
   (`heldBackLoads`), and leaves the rest. If upstream fixes them, take theirs and drop this change.
 - **The files:**
@@ -509,14 +519,16 @@ secrets.
   - the held edits: `packages/core/src/editor/history/held-edits.ts` (new), `document-change.ts`, `merge.ts` and
     `restore.ts` (`restoredMarks`) beside it, `packages/scene-graph/src/undo.ts` (`onEditsClosed`),
     `src/app/collab/held-edits.ts` (new), and `editor.ts`, `session.ts` and `rooms.ts` beside it;
-  - the room: `packages/collab/src/room/session.ts` (`takeAnswer`, `followRoom`, `sendEdits`),
-    `packages/collab/src/graph-sync.ts` (`holdBackLoad`, `loadBeforeRoom`), `drawn-layers.ts` (new) and
-    `file-pages.ts` beside it, and `isPagePending` in `packages/core/src/editor/read-only/actions.ts`.
+  - the room: `packages/collab/src/room/session.ts` (`takeAnswer`, `followRoom`, `sendEdits`, `shareDocument`),
+    `packages/collab/src/graph-sync.ts` (`holdBackLoad`, `loadBeforeRoom`), `drawn-layers.ts` (new), `own-edits.ts`
+    (new), `saves.ts` (`sendStored`) and `file-pages.ts` beside it, and `isPagePending` in
+    `packages/core/src/editor/read-only/actions.ts`.
 - **The tests:** `tests/integration/collab/cloud/waiting.test.ts`, `share-link.test.ts`, `held-edits.test.ts`,
-  `shown-pages.test.ts` and `viewer.test.ts`, with `tests/helpers/collab/two-pages.ts` and `open-tab.ts`;
-  `tests/app/cloud/rooms/wait.test.ts`, `tests/app/automation/execution/lock.test.ts`,
-  `tests/app/editor/edit-pause.test.ts`, `tests/app/slides/notes.test.ts` and `tests/app/collab/held-edits.test.ts`;
-  and cases in `packages/core/tests/editor/read-only.test.ts` and `history/concurrent.test.ts`,
+  `both-fill.test.ts`, `shown-pages.test.ts` and `viewer.test.ts`, with `tests/helpers/collab/two-pages.ts` and
+  `open-tab.ts`; `tests/app/cloud/rooms/wait.test.ts`, `tests/app/automation/execution/lock.test.ts`,
+  `tests/app/editor/edit-pause.test.ts`, `tests/app/slides/notes.test.ts`, `tests/app/collab/held-edits.test.ts` and
+  `packages/collab/tests/own-edits.test.ts`; and cases in `packages/collab/tests/saves.test.ts`,
+  `packages/core/tests/editor/read-only.test.ts` and `history/concurrent.test.ts`,
   `packages/scene-graph/tests/undo/open-edit.test.ts`, `packages/vue/tests/canvas/pause.test.ts` and
   `tools/input.test.ts`, `tests/app/ai/tools/runner.test.ts` and `tests/app/libraries/publish/document.test.ts`.
 

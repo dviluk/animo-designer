@@ -53,8 +53,11 @@ export interface RoomSession {
   readonly saves: RoomSaves
   updateCursor(x: number, y: number, pageId: string): void
   updateSelection(ids: string[]): void
-  /** Writes the tab's whole document into the room and makes its root the room's. */
-  shareDocument(): void
+  /**
+   * Writes the tab's whole document into the room and makes its root the room's. With `stored` it
+   * is the stored revision, whose copy is no edit; what was edited since still counts.
+   */
+  shareDocument(options?: { stored?: boolean }): void
   /** Whether the room holds a document yet, from any peer. */
   roomHasDocument(): boolean
   /** Follow peers answering this tab's state with theirs; returns the unsubscribe. */
@@ -231,7 +234,7 @@ export function openRoomSession({
     updateSelection(ids) {
       awareness.setLocalStateField('selection', ids)
     },
-    shareDocument: () => room.shareDocument(),
+    shareDocument: (options) => room.shareDocument(options),
     roomHasDocument: () => room.roomHasDocument(),
     onSynced: (handler) => connection.onSynced(handler),
     onPeerLeave: (handler) => connection.onPeerLeave(handler),

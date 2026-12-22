@@ -20,6 +20,7 @@ import {
   type FileLoadOutcome
 } from './file-pages'
 import { decodeNodeFromYjs, DOCUMENT_NODE_FIELDS, syncEncodedNodeToYMap } from './node/codec'
+import { createOwnEdits, putBack } from './own-edits'
 import { FILE_LOAD_ORIGIN } from './saves'
 import {
   claimRoot,
@@ -265,6 +266,7 @@ export function createYjsGraphSync({
   let heldBackLoads: FileLoad[] = []
   /** The room's layers on pages this peer has not loaded from its file yet. */
   const waiting = createHeldBackLayers()
+  const ownEdits = createOwnEdits()
   const isPagePending = (pageId: string | undefined) =>
     pageId !== undefined && getEditor().isPagePending?.(pageId) === true
 
@@ -311,7 +313,7 @@ export function createYjsGraphSync({
     const origin = stored ? FILE_LOAD_ORIGIN : null
     setSuppressYjsEvents(true)
     try {
-      ydoc.transact(() => {
+      ydoc.transact((transaction) => {
         for (const id of edit.deleted) {
           if (graph.getNode(id)) {
             // Deleted and restored within the edit, as an undo can.
@@ -326,6 +328,8 @@ export function createYjsGraphSync({
         for (const id of edit.changed) writeNode(graph, ynodes, id)
         for (const id of edit.placed) if (!ynodes.has(id)) writeNode(graph, ynodes, id)
         writeLocalPlacement(tree, graph, ynodes, ydoc.getMap('meta'), edit)
+        if (!stored)
+          ownEdits.record(transaction, ynodes, new Set([...edit.changed, ...edit.placed]))
       }, origin)
     } catch (error) {
       logCollabSyncError('Failed to sync local edit', error)
@@ -392,6 +396,8 @@ export function createYjsGraphSync({
     if (!ynodes) return
     const changed = new Set<string>()
     const deleted = new Set<string>()
+    const graph = getEditor().graph
+    const lost = ownEdits.lostIn(events, graph, ynodes)
     for (const event of events) {
       if (event.target === ynodes) {
         for (const [key, change] of event.changes.keys) {
@@ -406,6 +412,7 @@ export function createYjsGraphSync({
       if (typeof nodeId === 'string') changed.add(nodeId)
     }
     applyLayers(changed, deleted)
+    if (lost.length > 0) syncLocalEdit(putBack(graph, lost))
   }
 
   /** Brings the graph to the room's whole document, as its layers' own changes would. */

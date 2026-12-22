@@ -39,10 +39,11 @@ export function trackRoomSaves(ydoc: Y.Doc, content: readonly object[]) {
   const saved = ydoc.getMap<unknown>(SAVED_KEY)
   const client = String(ydoc.clientID)
   const handlers = new Set<() => void>()
+  let sendingStored = false
 
   // A count written here is a transaction of its own, which Yjs runs right after this one.
   const countEdit = (transaction: Y.Transaction) => {
-    if (!transaction.local || transaction.origin === FILE_LOAD_ORIGIN) return
+    if (sendingStored || !transaction.local || transaction.origin === FILE_LOAD_ORIGIN) return
     const changed: ReadonlyMap<object, unknown> = transaction.changedParentTypes
     if (!content.some((type) => changed.has(type))) return
     edits.set(client, (readCounter(edits.get(client)) ?? 0) + 1)
@@ -67,6 +68,18 @@ export function trackRoomSaves(ydoc: Y.Doc, content: readonly object[]) {
           if (count > (current.get(client) ?? 0)) saved.set(client, count)
         }
       })
+    },
+    /**
+     * Runs `send`, which sends the room what the stored revisions hold already: no edit. Counted and
+     * then marked saved, it would reach the room's other peers as an unsaved edit in between.
+     */
+    sendStored(send: () => void) {
+      sendingStored = true
+      try {
+        send()
+      } finally {
+        sendingStored = false
+      }
     },
     /** Follows edits and saves from anyone; returns the unsubscribe. */
     onChange(handler: () => void): () => void {

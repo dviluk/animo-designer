@@ -26,6 +26,16 @@ describe('room saves', () => {
     expect(saves.unsaved()).toBe(false)
   })
 
+  test('what the stored revisions hold is sent as no edit, and the next edit counts', () => {
+    const { nodes, saves } = peer()
+    saves.sendStored(() => nodes.set('1:2', new Y.Map()))
+    expect(saves.counts()).toEqual(new Map())
+    expect(saves.unsaved()).toBe(false)
+
+    nodes.set('1:3', new Y.Map())
+    expect(saves.unsaved()).toBe(true)
+  })
+
   test('edits that arrive from another peer are theirs, and unsaved for everyone', () => {
     const ada = peer()
     const grace = peer()

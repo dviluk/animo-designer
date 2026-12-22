@@ -123,8 +123,11 @@ export interface CollabRoom {
   onChange(handler: () => void): () => void
   /** Follow everyone's presence changing, peers leaving included; returns the unsubscribe. */
   onPresenceChange(handler: () => void): () => void
-  /** Writes the editor's whole document into the room and makes its root the room's. */
-  shareDocument(): void
+  /**
+   * Writes the editor's whole document into the room and makes its root the room's. With `stored`
+   * the document is the stored revision, whose copy is no edit; what was edited since still counts.
+   */
+  shareDocument(options?: { stored?: boolean }): void
   /** Whether the room holds a document yet, from any peer. */
   roomHasDocument(): boolean
   /** Leaves the room and releases its connection, presence, and saved-copy handle. */
@@ -470,18 +473,28 @@ export function openCollabRoom({
       presenceHandlers.add(handler)
       return () => presenceHandlers.delete(handler)
     },
-    shareDocument() {
-      // The room gets the document with the person's edits in it.
-      takeHeldEdits()
-      // Before the root is claimed, which makes the editor follow the room's document data.
-      documentSync.share()
-      // The document the room now holds is the one the editor shows.
-      answered = true
-      roomKnown = true
-      followsRoom = true
-      sync.syncAllNodesToYjs()
-      variableSync.share()
-      writeRoomName(meta, editor.documentName)
+    shareDocument({ stored = false } = {}) {
+      // The room gets the file's copy and then the person's edits, which stay on top of another
+      // peer's copy should it take the place of this one. An edit in progress goes in the copy: undoing
+      // it needs the document it started on.
+      const held = takeHeldEdits()
+      const edits = editor.isEditing?.() === true ? null : held
+      if (edits) takeLayers(() => edits.undo())
+      const fill = () => {
+        // Before the root is claimed, which makes the editor follow the room's document data.
+        documentSync.share()
+        // The document the room now holds is the one the editor shows.
+        answered = true
+        roomKnown = true
+        followsRoom = true
+        sync.syncAllNodesToYjs()
+        variableSync.share()
+        writeRoomName(meta, editor.documentName)
+      }
+      const holdsAnEdit = held !== null && edits === null
+      if (stored && !holdsAnEdit) saves.sendStored(fill)
+      else fill()
+      if (edits) sendEdits(edits)
       refreshDocument()
       changed()
     },
