@@ -2,8 +2,10 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 
 import type { CollaborationTicket } from '@open-pencil/cloud/contract'
+import { ReadOnlyDocumentError } from '@open-pencil/core'
 import * as figModule from '@open-pencil/core/io/formats/fig'
 import { createDeferred } from '@open-pencil/std/async'
+import { SECOND_MS } from '@open-pencil/std/timing'
 import { getNodeOrThrow } from '@open-pencil/test-support/assert'
 import { fetchStub } from '@open-pencil/test-support/fetch'
 
@@ -17,7 +19,7 @@ import {
 import { cloudDiscoveryFixture } from '#tests/helpers/cloud/discovery'
 import { cleanups, runCleanups, startRelay, until } from '#tests/helpers/collab/cloud'
 import { settle, topLayer } from '#tests/helpers/collab/component-tabs'
-import { storedRevision } from '#tests/helpers/collab/open-tab'
+import { rushClock, storedRevision } from '#tests/helpers/collab/open-tab'
 import { adaEdits, storedDesign } from '#tests/helpers/collab/two-pages'
 
 useAutomationHandlerGlobals()
@@ -29,13 +31,14 @@ const PAUSED = /edits are paused/
 async function serveLink(
   documentId: string,
   file: Uint8Array,
+  permission: 'edit' | 'view',
   ticket: () => Promise<CollaborationTicket>
 ) {
   const shared = {
     resolution: {
       documentId,
-      permission: 'edit',
-      linkPermission: 'edit',
+      permission,
+      linkPermission: permission,
       principal: { kind: 'guest', guestId: 'grace', name: 'Grace' },
       roomEpoch: 0
     },
@@ -70,7 +73,7 @@ afterEach(runCleanups)
  * Grace's tab of a design she opened by its link. Each restore moves the design to a room of its
  * own, where the card is a pixel wider than in the one before.
  */
-async function graceFollowsLink(restores: number) {
+async function graceFollowsLink(restores: number, permission: 'edit' | 'view' = 'edit') {
   const documentId = crypto.randomUUID()
   const file = await storedDesign()
   const relays: Awaited<ReturnType<typeof startRelay>>[] = []
@@ -88,9 +91,9 @@ async function graceFollowsLink(restores: number) {
   let epoch = 0
   let asked = 0
   let held = createDeferred<undefined>()
-  await serveLink(documentId, file, async () => {
+  await serveLink(documentId, file, permission, async () => {
     asked++
-    const ticket = await relays[epoch].tickets(documentId, 'Grace', 'edit', 'guest', epoch)()
+    const ticket = await relays[epoch].tickets(documentId, 'Grace', permission, 'guest', epoch)()
     // The room's own transport learns of a restore at once; a join waits.
     if (asked % 2 === 1) await held.promise
     return ticket
@@ -153,4 +156,20 @@ test('each restore of a design opened by link leaves behind what was edited befo
     await answer()
     expect(shown()).toMatchObject({ name: 'Card', width })
   }
+})
+
+test('someone who may only view a design by its link can’t edit it after a restore, however slow the ticket', async () => {
+  const { rename, shown, answer, restore } = await graceFollowsLink(1, 'view')
+  await answer()
+  await restore()
+  const slowDown = rushClock()
+  // The clock ticks four times a second, a second of the room's time each: more than its ten.
+  await new Promise((resolve) => {
+    setTimeout(resolve, 3 * SECOND_MS)
+  })
+  slowDown()
+  expect(() => rename('Lost')).toThrow(PAUSED)
+  await answer()
+  expect(() => rename('Lost')).toThrow(ReadOnlyDocumentError)
+  expect(shown().name).toBe('Card')
 })

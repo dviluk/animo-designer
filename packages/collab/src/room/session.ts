@@ -42,7 +42,8 @@ export interface RoomEditor extends CollabEditor {
   adoptChanges(apply: () => void): void
   /**
    * Records the edits made until the returned function ends the recording, which gives nothing
-   * when they changed nothing. Without it, what is edited while the room is on its way stays here.
+   * when they changed nothing. A room left before it answered never ends it, so the editor can
+   * keep it for the next one. Without it, what is edited while the room is on its way stays here.
    */
   holdEdits?(): () => HeldEdits | null
   /**
@@ -491,7 +492,6 @@ export function openCollabRoom({
       stopJoins()
       stopAnswer()
       stopEditing?.()
-      takeHeldEdits()
       // Unbinding writes an edit still waiting to be sent, so it runs while the room is open.
       unbindGraphEvents()
       variableSync.dispose()

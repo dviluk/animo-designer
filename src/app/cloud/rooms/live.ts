@@ -22,6 +22,7 @@ import {
 } from '@/app/storage/sync'
 import { onStorageWorkspaceEvent } from '@/app/storage/workspace/events'
 import { allTabs, getTabForStore, getTabsSnapshot, reloadStorageDocumentInTab } from '@/app/tabs'
+import { onTabDocumentReplaced } from '@/app/tabs/open/show'
 
 import { cloudCommentsChanged } from '../comments/followers'
 import { isCloudBinding } from '../documents/status'
@@ -241,7 +242,8 @@ export function openCloudDocumentRoom(
     options.roomId,
     options.transport,
     options.identity,
-    options.images
+    options.images,
+    canEdit
   )
   // Everything the room follows lives in one scope, so stopping it leaves nothing behind.
   const scope = effectScope(true)
@@ -360,6 +362,7 @@ export function leaveRefusedRoom(
 ): void {
   setRefused(store, true)
   leaveCloudRoom(store)
+  dropHeldEdits(store)
   if (room.permission === 'view') {
     store.setReadOnly(true)
     return
@@ -417,7 +420,8 @@ export async function startCloudRoom(store: EditorStore, begun?: RoomWait): Prom
   const target = binding && cloudShareTarget(binding)
   if (!binding || !target?.discovery.capabilities.collaboration) {
     begun?.endOutOfReach()
-    if (binding && !target) beginHoldingEdits(store)
+    // Held for the room while the server can't be asked, unless it is known to run none.
+    if (binding) (target ? dropHeldEdits : beginHoldingEdits)(store)
     return
   }
   starting.add(store)
@@ -549,13 +553,18 @@ function accountChanged(store: EditorStore): boolean {
 export async function restartCloudRoom(store: EditorStore): Promise<void> {
   const binding = store.getStorageBinding()
   if (!binding || restarting.has(store)) return
-  const wait = awaitRoom(store)
+  const wait = awaitRoom(store, { restored: true })
+  const viewing = cloudRoomPermissions.value.get(store) === 'view'
   restarting.add(store)
   // From when the restored document is in: showing it waits for a canvas, and a tab nobody looks
   // at may have none for long, while agents wait to edit.
-  const stopListening = store.onEditorEvent('graph:replaced', () => wait.startClock())
+  const { off: stopListening } = onTabDocumentReplaced((replaced) => {
+    if (replaced === store) wait.startClock()
+  })
   try {
     leaveCloudRoom(store)
+    // Until the new room says otherwise, whoever may only view still may only view.
+    if (viewing) store.setReadOnly(true)
     // The tab shows what it downloaded: another tab of the document may still write the local copy.
     await reloadStorageDocumentInTab(store, await adoptStoredVersion(binding.documentId))
     // The restore is in the history now; the old room closed before it could say so.

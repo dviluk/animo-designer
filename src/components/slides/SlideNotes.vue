@@ -41,6 +41,7 @@ watch(saved, (notes) => {
 })
 
 function commit(id: string | null) {
+  if (!typing.value) return
   typing.value = false
   if (!id) return
   const notes = draft.value

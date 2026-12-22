@@ -5,7 +5,7 @@ import type { EditorStore } from '@/app/editor/active-store'
 
 type Recording = ReturnType<typeof holdEdits>
 
-/** Recordings begun before a document's room was there to begin its own. */
+/** What is recorded of each document until a room of its own answers. */
 const begun = new WeakMap<EditorStore, { graph: SceneGraph; stop: Recording }>()
 
 /** Ends a recording no room will take over, dropping what it holds. */
@@ -15,8 +15,8 @@ export function dropHeldEdits(store: EditorStore): void {
 }
 
 /**
- * Records what is edited from now until the document's room opens, which takes the recording
- * over. One that runs already goes on, unless another document took the place of its own.
+ * Records what is edited from now until the document's room answers. A recording that runs already
+ * goes on, unless another document took the place of its own.
  */
 export function beginHoldingEdits(store: EditorStore): void {
   if (begun.get(store)?.graph === store.graph) return
@@ -24,11 +24,16 @@ export function beginHoldingEdits(store: EditorStore): void {
   begun.set(store, { graph: store.graph, stop: holdEdits(store.graph) })
 }
 
-/** The recording begun for the document, for its room to end, or a new one. */
-export function takeHeldEdits(store: EditorStore): Recording {
+/**
+ * The document's recording, for its room to end once it answers. A room left before that leaves it
+ * running, for the room that comes next.
+ */
+export function holdEditsForRoom(store: EditorStore): Recording {
+  beginHoldingEdits(store)
   const recording = begun.get(store)
-  begun.delete(store)
-  if (recording?.graph === store.graph) return recording.stop
-  recording?.stop()
-  return holdEdits(store.graph)
+  return () => {
+    if (!recording || begun.get(store) !== recording) return null
+    begun.delete(store)
+    return recording.stop()
+  }
 }

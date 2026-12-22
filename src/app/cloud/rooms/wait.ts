@@ -4,7 +4,7 @@ import { shallowRef } from 'vue'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { DEADLINE_MS, SECOND_MS } from '@open-pencil/std/timing'
 
-import { beginHoldingEdits } from '@/app/collab/held-edits'
+import { beginHoldingEdits, dropHeldEdits } from '@/app/collab/held-edits'
 import { pauseEdits } from '@/app/editor/edit-pause'
 import type { EditorStore } from '@/app/editor/session'
 import { getLocalCanvasStore } from '@/app/storage/local-store'
@@ -65,17 +65,20 @@ function setAwaited(store: EditorStore, awaited: boolean) {
 /**
  * Pauses a tab's edits until its document's room says what it holds. An edit made on the file's
  * copy would have to be put on top of what others changed since, which can't always be done. What
- * is edited all the same, once the room has had its time, is held for the room.
+ * is edited all the same, once the room has had its time, is held for the room. What was held so
+ * far stays behind when the document was `restored` to a version.
  */
 export function awaitRoom(
   store: EditorStore,
   {
     answerMs = ANSWER_MS,
-    greetedAnswerMs = GREETED_ANSWER_MS
-  }: { answerMs?: number; greetedAnswerMs?: number } = {}
+    greetedAnswerMs = GREETED_ANSWER_MS,
+    restored = false
+  }: { answerMs?: number; greetedAnswerMs?: number; restored?: boolean } = {}
 ): RoomWait {
   // First, so an edit the pause ends stays with the room or document it was made in.
   const resume = pauseEdits(store)
+  if (restored) dropHeldEdits(store)
   beginHoldingEdits(store)
   waited.set(store, store.graph)
   let clocked = false

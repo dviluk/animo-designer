@@ -2,6 +2,7 @@ import { spyOn } from 'bun:test'
 
 import { cloudChecksum } from '@open-pencil/cloud/client'
 import type { CollaborationTicket } from '@open-pencil/cloud/contract'
+import { SECOND_MS } from '@open-pencil/std/timing'
 import { fetchStub } from '@open-pencil/test-support/fetch'
 
 import { addCloudServer, removeCloudServer } from '@/app/cloud/servers/store'
@@ -124,4 +125,16 @@ export async function openCloudTab(
     requests.mockRestore()
   })
   return { store, tab, refreshAccount: () => refreshCloudConnection(connected) }
+}
+
+/** Makes a room's time pass in a moment, until the returned function is called. */
+export function rushClock() {
+  const now = performance.now.bind(performance)
+  let ahead = 0
+  const clock = spyOn(performance, 'now').mockImplementation(() => {
+    ahead += SECOND_MS
+    return now() + ahead
+  })
+  cleanups.push(() => clock.mockRestore())
+  return () => clock.mockRestore()
 }

@@ -66,7 +66,8 @@ export function openDocumentRoom(
   roomId: string,
   transport: JoinCollabRoom,
   identity?: RoomIdentity,
-  images?: RoomImageStore
+  images?: RoomImageStore,
+  canEdit?: boolean
 ): RoomSession {
   const existing = roomForStore(store)
   if (existing?.roomId === roomId) return existing
@@ -78,6 +79,7 @@ export function openDocumentRoom(
     origin: 'shared',
     joinRoom: transport,
     holdsDocument: true,
+    canEdit,
     leavable: false,
     identity,
     images,

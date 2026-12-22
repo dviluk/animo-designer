@@ -21,8 +21,11 @@ export function pauseEdits(store: EditorStore): () => void {
     pause.holders--
     if (pause.holders > 0) return
     pauses.delete(store)
-    store.setEditsPaused(false)
-    pause.resumed.resolve(undefined)
+    try {
+      store.setEditsPaused(false)
+    } finally {
+      pause.resumed.resolve(undefined)
+    }
   }
   try {
     store.setEditsPaused(true)

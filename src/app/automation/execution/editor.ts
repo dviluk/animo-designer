@@ -131,7 +131,11 @@ export async function executeWithDocumentUndo<T>(
   try {
     signal?.throwIfAborted()
     // The script's API edits the document it was given; one reloaded meanwhile is another.
-    if (store.graph !== graph) throw new Error('The document was replaced before the script ran')
+    if (store.graph !== graph) {
+      throw new Error(
+        'The document was replaced before the script ran. Read it again, then run the script.'
+      )
+    }
     return await recordAgentEdit(store, { label, pageId }, run, { signal, afterStep: release })
   } finally {
     release()

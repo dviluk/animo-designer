@@ -3,6 +3,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 
 import { createDeferred } from '@open-pencil/std/async'
 
+import { closeVersionHistory, openVersionHistory } from '@/app/cloud/versions/history'
+
 import { runCleanups } from '#tests/helpers/collab/cloud'
 import {
   pageNamed,
@@ -223,4 +225,21 @@ describe('an edit made while the room is on its way keeps what the room holds un
       everywhere({ Cover: ['Card 40x40', 'Badge 40x40'], More: ['Seven 240x40'] })
     )
   })
+})
+
+test('version history open as the room answers keeps what was edited meanwhile', async () => {
+  const { grace, seen } = await graceMeetsRoom({
+    ada: (graph) => graph.updateNode(topLayer(graph, 'Cover', 'Card').id, { width: 240 }),
+    grace(store) {
+      store.updateNodeWithUndo(topLayer(store.graph, 'Cover', 'Card').id, { name: 'Card new' })
+      openVersionHistory(store)
+    }
+  })
+  closeVersionHistory(grace)
+  expect(await seen()).toEqual(
+    everywhere({
+      Cover: ['Card new 240x40', 'Badge 40x40'],
+      More: ['Six 40x40', 'Seven 40x40']
+    })
+  )
 })

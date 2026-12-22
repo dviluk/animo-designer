@@ -4,9 +4,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { resolveEditorProfile } from '@open-pencil/core'
 import * as figModule from '@open-pencil/core/io/formats/fig'
 import { ALL_TOOLS } from '@open-pencil/core/tools'
-import type { SceneGraph } from '@open-pencil/scene-graph'
+import { SceneGraph } from '@open-pencil/scene-graph'
 import { createDeferred } from '@open-pencil/std/async'
-import { SECOND_MS } from '@open-pencil/std/timing'
 import { expectDefined, getNodeOrThrow } from '@open-pencil/test-support/assert'
 
 import { runEditorTool } from '@/app/ai/tools/runner'
@@ -31,7 +30,7 @@ import {
   tabReading,
   topLayer
 } from '#tests/helpers/collab/component-tabs'
-import { openCloudTab, type CloudTabServer } from '#tests/helpers/collab/open-tab'
+import { openCloudTab, rushClock, type CloudTabServer } from '#tests/helpers/collab/open-tab'
 import { adaEdits, pagesOf, showEveryPage, storedDesign } from '#tests/helpers/collab/two-pages'
 
 beforeEach(() => {
@@ -86,6 +85,8 @@ async function graceOpens({ onServer = true }: { onServer?: boolean } = {}) {
     server,
     refreshAccount,
     asked: () => asked,
+    /** Lets the tickets asked for so far go, and those asked for from now on. */
+    letTicketsOut: () => held.resolve(undefined),
     async answer() {
       held.resolve(undefined)
       await until(() => card().width === 240)
@@ -118,18 +119,6 @@ function createFrameTool(store: EditorStore) {
     args: { type: 'FRAME', name: 'Agent', x: 0, y: 0, width: 70, height: 30 },
     source: 'MCP'
   })
-}
-
-/** Makes a room's time pass in a moment, until the returned function is called. */
-function rushClock() {
-  const now = performance.now.bind(performance)
-  let ahead = 0
-  const clock = spyOn(performance, 'now').mockImplementation(() => {
-    ahead += SECOND_MS
-    return now() + ahead
-  })
-  cleanups.push(() => clock.mockRestore())
-  return () => clock.mockRestore()
 }
 
 /** Asks for an undo in the tab as an agent does. */
@@ -332,6 +321,39 @@ test('signing out and then in as someone else pauses edits until the room answer
   expect(card()).toMatchObject({ name: 'Signed out', width: 240 })
 })
 
+test('what is edited in a room that never answered goes on top of what the next one holds', async () => {
+  const { grace, card, server, refreshAccount, letTicketsOut, answer, newcomerSees, renameCard } =
+    await graceOpens()
+  const next = server.ticket
+  // A relay that takes a connection and never speaks.
+  const silent = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (request, self) => (self.upgrade(request) ? undefined : new Response('no')),
+    websocket: { message: () => undefined }
+  })
+  cleanups.push(() => silent.stop(true))
+  server.ticket = async () => {
+    const ticket = await next()
+    return typeof ticket === 'number'
+      ? ticket
+      : { ...ticket, serverURL: `ws://127.0.0.1:${silent.port}/relay` }
+  }
+  cleanups.push(watchCloudRooms())
+  const slowDown = rushClock()
+  letTicketsOut()
+  await until(() => roomForStore(grace) !== undefined && !areEditsPaused(grace))
+  slowDown()
+  renameCard('Unanswered')
+
+  server.ticket = next
+  server.userId = 'someone-else'
+  await refreshAccount()
+  await answer()
+  expect(card()).toMatchObject({ name: 'Unanswered', width: 240 })
+  expect((await newcomerSees()).Cover).toEqual(['Unanswered 240x40', 'Badge 40x40'])
+})
+
 test('what is edited while the server is out of reach goes on top of what the room holds', async () => {
   const { grace, server, refreshAccount, answer, newcomerSees, renameCard } = await graceOpens()
   server.reachable = false
@@ -350,45 +372,55 @@ test('what is edited while the server is out of reach goes on top of what the ro
   expect((await newcomerSees()).Cover).toEqual(both)
 })
 
-test('a restored design nobody looks at opens for editing once its room’s time is over', async () => {
-  // The app reads a file in a worker, which this test has none of.
-  const read = spyOn(figModule, 'readFigFile').mockImplementation(async (opened: File) =>
-    figModule.parseFigFile(await opened.arrayBuffer(), { populate: 'all' })
-  )
-  cleanups.push(() => read.mockRestore())
-  const frames: FrameRequestCallback[] = []
-  Object.assign(globalThis, {
-    requestAnimationFrame: (draw: FrameRequestCallback) => frames.push(draw),
-    cancelAnimationFrame: () => undefined
-  })
-  cleanups.push(() => {
-    Reflect.deleteProperty(globalThis, 'requestAnimationFrame')
-    Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
-  })
-  const { grace, asked, answer, newcomerSees } = await graceOpens()
-  const before = grace.graph
-  const restarted = restartCloudRoom(grace)
-  await until(() => grace.graph !== before)
-  expect(areEditsPaused(grace)).toBe(true)
+test.each([
+  ['', false],
+  [', though a code preview closed as it was fetched', true]
+])(
+  'a restored design nobody looks at opens for editing once its room’s time is over%s',
+  async (_, previewed) => {
+    // The app reads a file in a worker, which this test has none of.
+    const read = spyOn(figModule, 'readFigFile').mockImplementation(async (opened: File) =>
+      figModule.parseFigFile(await opened.arrayBuffer(), { populate: 'all' })
+    )
+    cleanups.push(() => read.mockRestore())
+    const frames: FrameRequestCallback[] = []
+    Object.assign(globalThis, {
+      requestAnimationFrame: (draw: FrameRequestCallback) => frames.push(draw),
+      cancelAnimationFrame: () => undefined
+    })
+    cleanups.push(() => {
+      Reflect.deleteProperty(globalThis, 'requestAnimationFrame')
+      Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
+    })
+    const { grace, asked, answer, newcomerSees } = await graceOpens()
+    const before = grace.graph
+    const restarted = restartCloudRoom(grace)
+    if (previewed) {
+      grace.replaceGraph(new SceneGraph())
+      grace.replaceGraph(before)
+    }
+    await until(() => grace.graph !== before)
+    expect(areEditsPaused(grace)).toBe(true)
 
-  const slowDown = rushClock()
-  const edited = createFrameTool(grace)
-  expect(await edited).not.toHaveProperty('error')
-  slowDown()
+    const slowDown = rushClock()
+    const edited = createFrameTool(grace)
+    expect(await edited).not.toHaveProperty('error')
+    slowDown()
 
-  expect(asked()).toBe(0)
+    expect(asked()).toBe(0)
 
-  // Someone looks at the tab: its room opens, and takes what the agent did.
-  await until(() => {
-    for (const draw of frames.splice(0)) draw(0)
-    grace.preparationController.acknowledgePresentation(grace.state)
-    return asked() > 0
-  })
-  await answer()
-  await restarted
-  await settle()
-  expect((await newcomerSees()).Cover).toEqual(['Card 240x40', 'Badge 40x40', 'Agent 70x30'])
-})
+    // Someone looks at the tab: its room opens, and takes what the agent did.
+    await until(() => {
+      for (const draw of frames.splice(0)) draw(0)
+      grace.preparationController.acknowledgePresentation(grace.state)
+      return asked() > 0
+    })
+    await answer()
+    await restarted
+    await settle()
+    expect((await newcomerSees()).Cover).toEqual(['Card 240x40', 'Badge 40x40', 'Agent 70x30'])
+  }
+)
 
 test('a restore pauses edits from before it is fetched, and gives them back when that fails', async () => {
   const { grace, card, server, renameCard } = await graceOpens()

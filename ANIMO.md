@@ -446,10 +446,12 @@ secrets.
     When the relay leaves again, the ten seconds count, from the start of the join. The clock counts at most one second
     for each time the window was too busy to hear the room, so a large design still being laid out doesn't use it up; in
     a tab nobody sees, which ticks as seldom as once a minute, it counts all of the time. After a restore the time
-    counts from when the restored version is in, whether or not anyone looks at the tab.
-  - **What is edited from then on is recorded.** When the room arrives, those edits come off, the room's copy takes the
-    file's place, and they go back on top, each writing only the fields and the places it changed. A layer drawn here is
-    sent whole; when what it was drawn in is gone, it moves to its page, or to the first page left.
+    counts from when the restored version is in, whether or not anyone looks at the tab; on a shared link, which shows
+    the older version until the room answers, from when the room's ticket is in.
+  - **What is edited from then on is recorded,** and a room left before it answered, as when the account changes, leaves
+    the recording to the next one. When the room arrives, those edits come off, the room's copy takes the file's place,
+    and they go back on top, each writing only the fields and the places it changed. A layer drawn here is sent whole;
+    when what it was drawn in is gone, it moves to its page, or to the first page left.
   - **An edit still under way** when the room answers, as an agent's can be after a change of account, ends first: the
     room's copy comes in after it, so it can still be undone or rolled back whole.
   - **What the window read from its file** waits for the server's own answer, not for this device's saved copy of the
@@ -482,8 +484,12 @@ secrets.
     in the code panel when the account changes is dropped the same way.
   - A picture, icon, SVG, Mermaid diagram or Figma paste begun before the wait can still land during it. It is recorded,
     and goes on top of the room's copy whole.
-  - A restore pauses the design until its version is in or its request fails. A request the server never answers has no
-    time limit of its own; a download stops once nothing arrives for twenty seconds.
+  - What is edited on the older version while a restore's room is still to answer goes onto the restored one. That takes
+    a shared link whose time is over, or slide notes typed there as the restore came, or a restored version that could
+    not be fetched.
+  - Someone who may only view a design can edit it when its room's ticket takes over ten seconds, at an open or after a
+    change of account. What they edit goes once the ticket is in.
+  - The recording is only in the window: a page reloaded before the room answered has lost it.
   - A window left on an older version also sends the pages it had open that the room lacks, as it already did for a page
     it shows after joining. A window can't tell that it is older when it joins: its ticket names no version, and the
     window doesn't keep which one it read. Reading the newer version before joining would close it (the tenth change's
@@ -502,15 +508,15 @@ secrets.
     `src/components/cloud/status/`, with two words in every language (`cloud/editor`);
   - the held edits: `packages/core/src/editor/history/held-edits.ts` (new), `document-change.ts`, `merge.ts` and
     `restore.ts` (`restoredMarks`) beside it, `packages/scene-graph/src/undo.ts` (`onEditsClosed`),
-    `src/app/collab/held-edits.ts` (new), `src/app/collab/editor.ts` and `session.ts`;
+    `src/app/collab/held-edits.ts` (new), and `editor.ts`, `session.ts` and `rooms.ts` beside it;
   - the room: `packages/collab/src/room/session.ts` (`takeAnswer`, `followRoom`, `sendEdits`),
     `packages/collab/src/graph-sync.ts` (`holdBackLoad`, `loadBeforeRoom`), `drawn-layers.ts` (new) and
     `file-pages.ts` beside it, and `isPagePending` in `packages/core/src/editor/read-only/actions.ts`.
 - **The tests:** `tests/integration/collab/cloud/waiting.test.ts`, `share-link.test.ts`, `held-edits.test.ts`,
   `shown-pages.test.ts` and `viewer.test.ts`, with `tests/helpers/collab/two-pages.ts` and `open-tab.ts`;
   `tests/app/cloud/rooms/wait.test.ts`, `tests/app/automation/execution/lock.test.ts`,
-  `tests/app/editor/edit-pause.test.ts` and `tests/app/collab/held-edits.test.ts`; and cases in
-  `packages/core/tests/editor/read-only.test.ts` and `history/concurrent.test.ts`,
+  `tests/app/editor/edit-pause.test.ts`, `tests/app/slides/notes.test.ts` and `tests/app/collab/held-edits.test.ts`;
+  and cases in `packages/core/tests/editor/read-only.test.ts` and `history/concurrent.test.ts`,
   `packages/scene-graph/tests/undo/open-edit.test.ts`, `packages/vue/tests/canvas/pause.test.ts` and
   `tools/input.test.ts`, `tests/app/ai/tools/runner.test.ts` and `tests/app/libraries/publish/document.test.ts`.
 

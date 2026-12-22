@@ -99,6 +99,8 @@ export interface RoomSessionOptions {
    * from the room is no edit of its own, since the room says what is unsaved.
    */
   holdsDocument?: boolean
+  /** Whether the room lets the person edit, when its server says so. */
+  canEdit?: boolean
   /** False for a room the tab's document lives in, which the person never leaves by hand. */
   leavable?: boolean
   /** Where the room keeps its images instead of in its document, as a Cloud room does. */
@@ -128,13 +130,14 @@ export function openRoomSession({
   unreachableMs = ROOM_UNREACHABLE_MS,
   tickMs = ROOM_STATUS_TICK_MS,
   holdsDocument = false,
+  canEdit,
   leavable = true,
   images,
   commentsOnServer = false
 }: RoomSessionOptions): RoomSession {
   const room = openCollabRoom({
     roomId,
-    editor: collabEditor(store),
+    editor: collabEditor(store, canEdit),
     joinRoom,
     openSavedCopy,
     holdsDocument,

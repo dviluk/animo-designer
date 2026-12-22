@@ -176,6 +176,8 @@ async function joinShareRoom(
     wait.end()
     return
   }
+  // After a restore the clock starts here: until the ticket came the tab's access was unknown.
+  wait.startClock()
   const room = openCloudDocumentRoom(store, {
     roomId: first.roomId,
     transport: cloudTicketRelayJoin(
@@ -187,8 +189,7 @@ async function joinShareRoom(
           if (!current()) return
           // The old session ends before the next ticket is asked for, and the tab takes no
           // edits until the new room says what it may do and holds.
-          const next = awaitRoom(store)
-          next.startClock()
+          const next = awaitRoom(store, { restored: true })
           leaveCloudRoom(store)
           void joinShareRoom(store, link, client, input, next)
         },
