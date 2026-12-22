@@ -469,6 +469,10 @@ secrets.
     its edit left there; a step records that too for a field its edit marked without changing (`LayerUpdate.unchanged`).
     A save writes an unmarked field as the file had it, so undoing a rename made the save drop a width someone else had
     set since.
+  - **Two people who edit different fields of one layer at the same moment** both keep them in every save. A layer's
+    marks travel as one value, so the room kept one person's, and a save dropped what the other had set. A window now
+    keeps its own marks beside the room's, and marks each field that arrives with another value. A layer the room holds
+    unmarked gets no mark, and the room is sent nothing new.
   - The read-only guard lets `isPagePending` through, as the read it is.
 - **The limits, only for what is edited before the room has answered:** once the wait's time is over, after a ticket
   that failed, and while there is no room to ask for:
@@ -521,16 +525,17 @@ secrets.
     `src/app/collab/held-edits.ts` (new), and `editor.ts`, `session.ts` and `rooms.ts` beside it;
   - the room: `packages/collab/src/room/session.ts` (`takeAnswer`, `followRoom`, `sendEdits`, `shareDocument`),
     `packages/collab/src/graph-sync.ts` (`holdBackLoad`, `loadBeforeRoom`), `drawn-layers.ts` (new), `own-edits.ts`
-    (new), `saves.ts` (`sendStored`) and `file-pages.ts` beside it, and `isPagePending` in
+    (new), `node/marks.ts` (new), `saves.ts` (`sendStored`) and `file-pages.ts` beside it, and `isPagePending` in
     `packages/core/src/editor/read-only/actions.ts`.
 - **The tests:** `tests/integration/collab/cloud/waiting.test.ts`, `share-link.test.ts`, `held-edits.test.ts`,
-  `both-fill.test.ts`, `shown-pages.test.ts` and `viewer.test.ts`, with `tests/helpers/collab/two-pages.ts` and
-  `open-tab.ts`; `tests/app/cloud/rooms/wait.test.ts`, `tests/app/automation/execution/lock.test.ts`,
-  `tests/app/editor/edit-pause.test.ts`, `tests/app/slides/notes.test.ts`, `tests/app/collab/held-edits.test.ts` and
-  `packages/collab/tests/own-edits.test.ts`; and cases in `packages/collab/tests/saves.test.ts`,
-  `packages/core/tests/editor/read-only.test.ts` and `history/concurrent.test.ts`,
-  `packages/scene-graph/tests/undo/open-edit.test.ts`, `packages/vue/tests/canvas/pause.test.ts` and
-  `tools/input.test.ts`, `tests/app/ai/tools/runner.test.ts` and `tests/app/libraries/publish/document.test.ts`.
+  `both-fill.test.ts`, `edited-marks.test.ts`, `shown-pages.test.ts` and `viewer.test.ts`, with
+  `tests/helpers/collab/two-pages.ts` and `open-tab.ts`; `tests/app/cloud/rooms/wait.test.ts`,
+  `tests/app/automation/execution/lock.test.ts`, `tests/app/editor/edit-pause.test.ts`,
+  `tests/app/slides/notes.test.ts`, `tests/app/collab/held-edits.test.ts` and `packages/collab/tests/own-edits.test.ts`;
+  and cases in `packages/collab/tests/saves.test.ts`, `packages/core/tests/editor/read-only.test.ts` and
+  `history/concurrent.test.ts`, `packages/scene-graph/tests/undo/open-edit.test.ts`,
+  `packages/vue/tests/canvas/pause.test.ts` and `tools/input.test.ts`, `tests/app/ai/tools/runner.test.ts` and
+  `tests/app/libraries/publish/document.test.ts`.
 
 ## What still reaches outside
 

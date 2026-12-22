@@ -20,6 +20,7 @@ import {
   type FileLoadOutcome
 } from './file-pages'
 import { decodeNodeFromYjs, DOCUMENT_NODE_FIELDS, syncEncodedNodeToYMap } from './node/codec'
+import { takeMarks } from './node/marks'
 import { createOwnEdits, putBack } from './own-edits'
 import { FILE_LOAD_ORIGIN } from './saves'
 import {
@@ -461,10 +462,11 @@ export function createYjsGraphSync({
       // Only what differs: joining a room replays every layer, and a layer that already reads the
       // same is no change, so it neither marks the document unsaved nor costs a redraw. The text
       // picture is a cache the decoder clears, so it goes along only with a real change.
-      const { textPicture, ...fields } = props
+      const { textPicture, source: roomSource = node.source, ...fields } = props
       const changes = pickBy(fields, (value, key) => !isEqual(Reflect.get(node, key), value))
-      if (isEmptyObject(changes)) return false
-      graph.updateNode(nodeId, { ...changes, textPicture })
+      const source = takeMarks(node.source, roomSource, Object.keys(changes))
+      if (isEmptyObject(changes) && isEqual(node.source, source)) return false
+      graph.updateNode(nodeId, { ...changes, source, textPicture })
       return true
     }
     if (wait && isPagePending(readPage(ynode))) {
