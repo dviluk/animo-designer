@@ -43,9 +43,10 @@ export type LocalCanvasMeta = LocalCanvasLocation & {
 /**
  * Where the edits in a device's copy of a document are besides it: `room`, in the document's room,
  * or in a copy made since; `room-copy`, only in this device's own copy of that room, which the room
- * takes once a window is back in it, and which stays behind when the document moves to another.
+ * takes once a window is back in it, and which stays behind when the document moves to another;
+ * `relay`, there as well, though the room's relay had them all as the window lost it.
  */
-export type LocalEditsPlace = 'room' | 'room-copy'
+export type LocalEditsPlace = 'room' | 'room-copy' | 'relay'
 
 /** Index-only row for remote canvases not yet downloaded (no fig body). */
 export type LocalCanvasIndexInput = Omit<

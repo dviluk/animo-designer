@@ -230,6 +230,29 @@ describe('what a window changed while it had no connection', () => {
     })
   })
 
+  test('goes to a copy when the window was reloaded, though the room left behind had it all', async () => {
+    const served = await design()
+    const window = await served.open()
+    await join(window)
+    rename(window, 'Sent')
+    await settle()
+    await served.disconnect()
+    await shows(() => window.state.roomKeepsEdits === false)
+    await window.saveFigFile()
+    await served.close(window)
+    expect((await served.local.getMeta(served.documentId))?.editsIn).toBe('relay')
+    served.restore(served.approved)
+    const reloaded = await served.open()
+    await served.reconnect()
+    await join(reloaded)
+    await shows(() => card(reloaded.graph).width === 300)
+    await until(async () => (await kept(served)).copies[0] !== undefined)
+    expect(await kept(served)).toEqual({
+      design: APPROVED,
+      copies: [['Card 40x40', 'Sent 40x40']]
+    })
+  })
+
   test('goes to one copy when two windows read it from this device', async () => {
     const served = await design()
     const window = await served.open()

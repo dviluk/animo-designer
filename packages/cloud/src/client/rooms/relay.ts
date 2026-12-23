@@ -48,9 +48,12 @@ export type CloudRelayOptions = {
   onRestored?: () => void
   /**
    * The relay turned this peer away for good, and reconnecting cannot help: its ticket or the
-   * room refused it, or it sent what the relay will not take.
+   * room refused it, or it sent what the relay will not take. `code` is the relay's close code
+   * (`RELAY_CLOSE`), `unauthorized` too when no ticket will be issued again.
    */
-  onRefused?: () => void
+  onRefused?: (code: number) => void
+  /** Whether the ticket `error` refused will be refused however often it is asked for. */
+  isTurnedAway?: (error: unknown) => boolean
   createSocket?: (url: string) => WebSocket
   /** Whether the relay answers the heartbeat, as its tickets say; an older one turns a ping away. */
   heartbeat?: boolean
@@ -103,7 +106,7 @@ function joinCloudRelayRoom(roomId: string, options: CloudRelayOptions): CollabR
   let socket: WebSocket | null = null
   let welcomed = false
   let left = false
-  /** Set once the relay or a ticket says the document was restored, which ends the room once. */
+  /** Set once the relay or a ticket says this room is over for this peer, which ends it once. */
   let ended = false
   /**
    * Set while the page is hidden. A page the browser keeps for Back and Forward would otherwise
@@ -139,6 +142,10 @@ function joinCloudRelayRoom(roomId: string, options: CloudRelayOptions): CollabR
       scheduleRefresh(next)
     } catch (error) {
       report('Refreshing the collaboration ticket failed:', error)
+      if (!left && socket === owner && options.isTurnedAway?.(error)) {
+        turnedAway()
+        return
+      }
       // Try again while the current ticket still holds, rather than wait for the relay to drop us.
       if (!left && socket === owner && ticketExpiresAt - Date.now() > MINIMUM_REFRESH_MS) {
         refreshTimer = setTimeout(() => void refresh(), MINIMUM_REFRESH_MS)
@@ -189,25 +196,40 @@ function joinCloudRelayRoom(roomId: string, options: CloudRelayOptions): CollabR
     }
   }
 
-  function reconnect() {
+  /**
+   * Connects again after a while. A relay that asks for a fresh ticket is there to take it, so the
+   * first one goes `atOnce`: until it does, nothing says what the peer may do now.
+   */
+  function reconnect(atOnce = false) {
     if (left || suspended) return
     if (welcomedAt !== null && Date.now() - welcomedAt >= stableMs) attempt = 0
-    reconnectTimer = setTimeout(() => void connect(), reconnectDelay(attempt))
+    const delay = atOnce && attempt === 0 ? 0 : reconnectDelay(attempt)
+    reconnectTimer = setTimeout(() => void connect(), delay)
     attempt += 1
+  }
+
+  /** Ends this transport's room for good. Whether it had not ended before. */
+  function end(reason: string): boolean {
+    if (ended) return false
+    ended = true
+    clearTimeout(refreshTimer)
+    clearTimeout(reconnectTimer)
+    // Nothing more goes to the room, wherever the peer goes from here.
+    const current = socket
+    socket = null
+    current?.close(1000, reason)
+    forgetPeers()
+    return true
   }
 
   /** The room this transport serves is over; whoever opened it moves to the new one. */
   function restored() {
-    if (ended) return
-    ended = true
-    clearTimeout(refreshTimer)
-    clearTimeout(reconnectTimer)
-    // Nothing more goes to the old room, whoever moves on to the new one.
-    const current = socket
-    socket = null
-    current?.close(1000, 'The document was restored')
-    forgetPeers()
-    options.onRestored?.()
+    if (end('The document was restored')) options.onRestored?.()
+  }
+
+  /** No ticket will let this peer in again: it is over as when the relay itself turns a peer away. */
+  function turnedAway() {
+    if (end('Access to the document ended')) options.onRefused?.(RELAY_CLOSE.unauthorized)
   }
 
   async function connect() {
@@ -219,7 +241,8 @@ function joinCloudRelayRoom(roomId: string, options: CloudRelayOptions): CollabR
     } catch (error) {
       if (current !== connection) return
       report('Requesting a collaboration ticket failed:', error)
-      reconnect()
+      if (!left && !suspended && options.isTurnedAway?.(error)) turnedAway()
+      else reconnect()
       return
     }
     if (left || suspended || current !== connection) return
@@ -287,10 +310,10 @@ function joinCloudRelayRoom(roomId: string, options: CloudRelayOptions): CollabR
       }
       if (FINAL_CLOSE_CODES.has(event.code)) {
         report('The collaboration relay refused this peer:', event.reason || event.code)
-        options.onRefused?.()
+        options.onRefused?.(event.code)
         return
       }
-      reconnect()
+      reconnect(event.code === RELAY_CLOSE.expired)
     })
   }
 
@@ -389,7 +412,7 @@ export function cloudTicketRelayJoin(
   url: string,
   first: CollaborationTicket,
   next: () => Promise<CollaborationTicket>,
-  events: Pick<CloudRelayOptions, 'onRestored' | 'onRefused'> = {}
+  events: Pick<CloudRelayOptions, 'onRestored' | 'onRefused' | 'isTurnedAway'> = {}
 ): JoinCollabRoom {
   let unused: CollaborationTicket | null = first
   return createCloudRelayJoin({
@@ -400,8 +423,7 @@ export function cloudTicketRelayJoin(
       if (!ticketKeepsRoom(first, ticket)) return null
       return { token: ticket.token, expiresAt: ticket.expiresAt }
     },
-    onRestored: events.onRestored,
-    onRefused: events.onRefused,
+    ...events,
     heartbeat: first.relayHeartbeat
   })
 }

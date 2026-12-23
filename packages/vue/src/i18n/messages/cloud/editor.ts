@@ -496,5 +496,14 @@ export const cloudMessageDefaults = {
   unsavedCopyInTab: params(
     'This design has a newer version. Your unsaved changes are in the tab “{name}”, which isn’t saved yet.'
   ),
-  unsavedCopyOpen: 'Open the copy'
+  unsavedCopyOpen: 'Open the copy',
+  accessEnded: params(
+    'You no longer have access to “{name}”. This tab can’t edit or save it anymore.'
+  ),
+  accessEndedCopyInTab: params(
+    'You no longer have access to “{name}”. Changes that hadn’t been sent are in the tab “{copy}”, which isn’t saved yet.'
+  ),
+  viewOnlyCopyInTab: params(
+    'You can only view “{name}” now. Changes that hadn’t been sent are in the tab “{copy}”, which isn’t saved yet.'
+  )
 } as const

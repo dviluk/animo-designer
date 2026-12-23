@@ -2,7 +2,8 @@ export {
   canDeleteDocument,
   canEditDocument,
   resolveDocumentAccess,
-  type AccessDatabase
+  type AccessDatabase,
+  type DocumentAccessChange
 } from './access'
 export { createDocumentProcedures, documentErrors } from './procedures'
 export {

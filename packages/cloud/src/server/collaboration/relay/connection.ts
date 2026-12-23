@@ -50,8 +50,8 @@ export type ConnectionRelay = {
   authTimeoutMs: number
   /** Admits a newcomer whose ticket verified, or turns it away and answers null. */
   admit(socket: RelaySocket, authorization: RelayAuthorization): Promise<RelayPeer | null>
-  /** Takes a refreshed ticket for a peer already in its room. */
-  refreshed(peer: RelayPeer): void
+  /** Takes a refreshed ticket for a peer already in its room, while its holder may still be there. */
+  refresh(peer: RelayPeer, authorization: RelayAuthorization): Promise<void>
   /** Handles a peer's room message; a promise while it waits for the room's document. */
   deliver(peer: RelayPeer, frame: RelayRoomFrame): Promise<void> | undefined
   depart(peer: RelayPeer): void
@@ -89,6 +89,12 @@ export function openRelayConnection(
         relay.authTimeoutMs
       )
 
+  /** Closes on a peer whose ticket the relay could not take, saying whose it was. */
+  function failed(error: unknown) {
+    relay.report('Checking a collaboration ticket failed', error, verified)
+    socket.close(RELAY_CLOSE.protocol, 'Could not open the collaboration room')
+  }
+
   async function authenticate(token: string) {
     let authorization: RelayAuthorization
     try {
@@ -114,8 +120,8 @@ export function openRelayConnection(
         return
       }
       verified = authorization
-      peer.authorization = authorization
-      relay.refreshed(peer)
+      // Not waited for, so what the peer sends meanwhile goes on under the ticket it has.
+      void relay.refresh(peer, authorization).catch(failed)
       return
     }
     clearTimeout(authTimer)
@@ -145,10 +151,7 @@ export function openRelayConnection(
     if (frame.type === 'auth') {
       state.busy = true
       void authenticate(frame.token)
-        .catch((error: unknown) => {
-          relay.report('Checking a collaboration ticket failed', error, verified)
-          socket.close(RELAY_CLOSE.protocol, 'Could not open the collaboration room')
-        })
+        .catch(failed)
         .finally(() => {
           state.busy = false
           flush()

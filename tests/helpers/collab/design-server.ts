@@ -62,6 +62,9 @@ export async function serveDesign(
   let refusesUploads = false
   let refusesDownloads = false
   let refusesTickets = false
+  /** Whoever is at the windows, in every ticket, and what they may do now; null for nothing. */
+  const graceId = crypto.randomUUID()
+  let access: DocumentPermission | null = permission
 
   function save(id: string, bytes: Uint8Array): string {
     const document = documents.get(id) ?? { name, current: null, files: new Map() }
@@ -119,11 +122,11 @@ export async function serveDesign(
     epoch++
   }
 
-  async function ticket(id: string) {
+  async function ticket(id: string, may: DocumentPermission) {
     while (relays.length <= epoch) relays.push(await startRelay())
     const relay = relays[epoch]
     if (!relay) throw new Error(`No relay runs for epoch ${epoch}`)
-    const issued = await relay.tickets(id, 'Grace', permission, 'user', epoch)()
+    const issued = await relay.tickets(id, 'Grace', may, 'user', epoch, { id: graceId })()
     return { ...issued, revisionId: documents.get(id)?.current ?? null }
   }
 
@@ -154,8 +157,11 @@ export async function serveDesign(
       return Response.json({ document: summary(id) }, { status: 201 })
     },
     'GET documents': (_, id) => download(id),
-    'POST documents collaboration-ticket': async (_, id) =>
-      refusesTickets ? refused(503, 'unavailable') : Response.json({ ticket: await ticket(id) }),
+    'POST documents collaboration-ticket': async (_, id) => {
+      if (refusesTickets) return refused(503, 'unavailable')
+      if (!access) return refused(404, 'not_found')
+      return Response.json({ ticket: await ticket(id, access) })
+    },
     'POST documents versions': (_, id, last) => {
       if (!restorable) return refused(404, 'not_found')
       if (last === 'restore') {
@@ -182,7 +188,8 @@ export async function serveDesign(
         ? new Response(null, { status: 204 })
         : Response.json({ uploads: [] }, { status: 201 }),
     'POST documents uploads': async (request, id) => {
-      if (refusesUploads) return refused(403, 'forbidden')
+      const mayEdit = id !== documentId || access === 'edit'
+      if (refusesUploads || !mayEdit) return refused(403, 'forbidden')
       const { baseRevisionId } = v.parse(createUploadSchema, await request.json())
       const uploadId = crypto.randomUUID()
       uploads.set(uploadId, { documentId: id, base: baseRevisionId })
@@ -204,7 +211,7 @@ export async function serveDesign(
 
   const server: CloudTabServer = {
     userId: 'grace',
-    ticket: () => ticket(documentId),
+    ticket: () => ticket(documentId, permission),
     async answer(request, pathname) {
       const parts = pathname.replace('/api/', '/').split('/').slice(1)
       const [root = '', id = '', action = ''] = parts
@@ -240,6 +247,17 @@ export async function serveDesign(
     requests,
     refreshAccount,
     restore,
+    /** The relay the design's room is on, for others to join it. */
+    relay() {
+      const relay = relays[epoch]
+      if (!relay) throw new Error(`No relay runs for epoch ${epoch}`)
+      return relay
+    },
+    /** Changes what the person at the windows may do with the design, null for nothing. */
+    async changeAccess(to: DocumentPermission | null) {
+      access = to
+      await relays[epoch]?.changeAccess(documentId, { userId: graceId }, to)
+    },
     /** Lets a person restore the version `bytes` from the design's history. */
     offerVersion(bytes: Uint8Array) {
       restorable = bytes
@@ -266,6 +284,10 @@ export async function serveDesign(
     async disconnect() {
       server.reachable = false
       await relays[epoch]?.close()
+    },
+    /** The design's relay runs again after `disconnect`, with the room as it had saved it. */
+    async restartRelay() {
+      relays[epoch] = await startRelay(relays[epoch]?.rooms)
     },
     async reconnect() {
       server.reachable = true

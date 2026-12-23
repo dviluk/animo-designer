@@ -19,6 +19,9 @@ import { base64url, SignJWT } from 'jose'
 import type { Kysely } from 'kysely'
 import { withQuery } from 'ufo'
 
+import { hashCapability } from '../sharing/crypto'
+import type { TicketShare } from './relay/schema'
+
 const TICKET_LIFETIME_SECONDS = 5 * 60
 
 async function derivedRoomKey(authSecret: string, documentId: string, roomEpoch: number) {
@@ -47,6 +50,8 @@ export type CollaborationTicketClaims = {
   roomEpoch: number
   /** The document's newest revision, which the ticket names for the editor; never part of the token. */
   revisionId?: string | null
+  /** The link its holder came by, for the relay: part of the token, never of the ticket around it. */
+  share?: TicketShare
   /**
    * The relay that enforces writes; without one the ticket is for peer-to-peer rooms. The ticket's
    * URL names the document, so a runtime can route the socket to where the room lives.
@@ -63,6 +68,7 @@ export async function signCollaborationTicket({
   readOnly,
   roomEpoch,
   revisionId,
+  share,
   relayURL
 }: CollaborationTicketClaims): Promise<CollaborationTicket> {
   const issuedAt = Math.floor(Date.now() / 1000)
@@ -77,7 +83,7 @@ export async function signCollaborationTicket({
     roomEpoch,
     serverEnforcedWrites: Boolean(relayURL)
   }
-  const token = await new SignJWT(claims)
+  const token = await new SignJWT({ ...claims, share })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuedAt(issuedAt)
     .setExpirationTime(expiresAtSeconds)
@@ -202,6 +208,7 @@ export function createCollaborationTicketService({
         principal: resolved.principal,
         ...(await ticketPermission(resolved.documentId, resolved.permission)),
         ...room,
+        share: { id: shareId, secretHash: hashCapability(input.secret) },
         relayURL
       })
     }

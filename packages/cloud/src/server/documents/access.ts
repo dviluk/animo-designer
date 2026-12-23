@@ -10,6 +10,29 @@ import type { Kysely, Transaction } from 'kysely'
 
 export type AccessDatabase = Kysely<CloudDatabase> | Transaction<CloudDatabase>
 
+/**
+ * A stored change of what someone may do in documents: one person by their own access, or whoever
+ * came by a link.
+ */
+export type DocumentAccessChange = {
+  documentIds: readonly string[]
+  of: { userId: string } | { shareId: string }
+}
+
+/** The documents a change of someone's place in a workspace is about. */
+export async function workspaceDocumentIds(
+  database: AccessDatabase,
+  workspaceId: string
+): Promise<string[]> {
+  const documents = await database
+    .selectFrom('document')
+    .select('id')
+    .where('workspaceId', '=', workspaceId)
+    .where('deletedAt', 'is', null)
+    .execute()
+  return documents.map(({ id }) => id)
+}
+
 type DocumentAccessGrant = {
   source: DocumentAccessSource
   can: (request: AccessRequest) => boolean

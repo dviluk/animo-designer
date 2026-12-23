@@ -8,7 +8,7 @@ import { shownDocument } from '@/app/storage/shown'
 import { getTabForStore } from '@/app/tabs'
 
 import { versionsChanged } from '../versions/history'
-import { isBehind, moveToNewerVersion } from './newer-version'
+import { countUnsentFile, isBehind, keepUnsentChanges, moveToNewerVersion } from './newer-version'
 import { onceOnServer } from './upload'
 import { awaitRoomAfter, type RoomWait } from './wait'
 
@@ -96,7 +96,11 @@ export async function ticketToJoin(approach: RoomApproach): Promise<Collaboratio
     ticket = await onceOnServer(binding.documentId, nextTicket, closed)
     while (current() && ticket.provider === 'relay') {
       approach.rereads ||= await isBehind(store, binding.documentId, ticket, closed)
-      if (!approach.rereads) return ticket
+      if (!approach.rereads) {
+        const beforeJoining = ticket.permission === 'view' ? keepUnsentChanges : countUnsentFile
+        await beforeJoining(store, binding.documentId)
+        return current() ? ticket : null
+      }
       if (!current()) return null
       const newest = ticket
       approach.wait = await awaitRoomAfter(store, approach.wait, () =>

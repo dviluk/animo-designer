@@ -3,10 +3,17 @@ import type { CloudDatabase } from '#cloud/server/db'
 import { DocumentNotFoundError } from '#cloud/server/documents/errors'
 import type { Kysely } from 'kysely'
 
-import { advanceCollaborationEpoch, requireSharingAccess } from '../access'
+import {
+  advanceCollaborationEpoch,
+  requireSharingAccess,
+  type AccessChangeOptions
+} from '../access'
 import { grantContract } from '../contracts'
 
-export function createGrantService(database: Kysely<CloudDatabase>) {
+export function createGrantService(
+  database: Kysely<CloudDatabase>,
+  { onAccessChanged }: AccessChangeOptions = {}
+) {
   return {
     async listGrants(userId: string, documentId: string): Promise<DocumentGrant[]> {
       await requireSharingAccess(database, userId, documentId)
@@ -48,10 +55,11 @@ export function createGrantService(database: Kysely<CloudDatabase>) {
         ])
         .executeTakeFirst()
       if (!row) throw new DocumentNotFoundError()
+      onAccessChanged?.({ documentIds: [documentId], of: { userId: targetUserId } })
       return grantContract(row)
     },
 
-    /** Revoking access advances the collaboration epoch, so tickets and room keys issued before stop working. */
+    /** Takes back someone's access, which also ends for them in the document's live room. */
     async revokeGrant(userId: string, documentId: string, targetUserId: string): Promise<void> {
       await database.transaction().execute(async (transaction) => {
         await requireSharingAccess(transaction, userId, documentId)
@@ -63,8 +71,9 @@ export function createGrantService(database: Kysely<CloudDatabase>) {
           .where('revokedAt', 'is', null)
           .executeTakeFirst()
         if (Number(result.numUpdatedRows) === 0) throw new DocumentNotFoundError()
-        await advanceCollaborationEpoch(transaction, documentId)
+        if (!onAccessChanged) await advanceCollaborationEpoch(transaction, documentId)
       })
+      onAccessChanged?.({ documentIds: [documentId], of: { userId: targetUserId } })
     }
   }
 }

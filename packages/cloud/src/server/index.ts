@@ -178,6 +178,7 @@ export {
   resolveDocumentAccess,
   UploadInvalidError,
   type AccessDatabase,
+  type DocumentAccessChange,
   type DocumentRouteEnvironment,
   type DocumentService
 } from './documents'

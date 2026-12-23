@@ -23,7 +23,7 @@ import type { Kysely } from 'kysely'
 
 import { randomHex } from '@open-pencil/std/random'
 
-import { requireSharingAccess } from '../access'
+import { requireSharingAccess, type AccessChangeOptions } from '../access'
 import {
   createInvitationContinuationService,
   invitationMatchesActor,
@@ -44,7 +44,7 @@ export type WorkspaceInvitationResolver = {
   ): Promise<{ workspaceId: string; role: WorkspaceRole } | null>
 }
 
-export type InvitationServiceOptions = {
+export type InvitationServiceOptions = AccessChangeOptions & {
   workspaceInvitations?: WorkspaceInvitationResolver
   continuationSecret?: string
   delivery?: InvitationDelivery
@@ -273,7 +273,7 @@ export function createInvitationService(
       ) {
         throw new DocumentShareInvalidError()
       }
-      return database.transaction().execute(async (transaction) => {
+      const grant = await database.transaction().execute(async (transaction) => {
         const row = await transaction
           .insertInto('documentGrant')
           .values({
@@ -309,8 +309,12 @@ export function createInvitationService(
           .where('id', '=', invitationId)
           .where('acceptedAt', 'is', null)
           .execute()
-        return { kind: 'document' as const, grant: grantContract(row) }
+        return grantContract(row)
       })
+      // An invitation to view takes the place of an earlier grant to edit.
+      const { documentId } = invitation
+      options.onAccessChanged?.({ documentIds: [documentId], of: { userId: actor.userId } })
+      return { kind: 'document', grant }
     },
 
     async revokeInvitation(

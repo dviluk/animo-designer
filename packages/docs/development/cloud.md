@@ -261,8 +261,17 @@ withdrawn. `GET /api/account/deletion` says beforehand what would go and what st
 the account page's Download all saves, as one zip, the documents the account would lose: those
 workspaces' and the ones it created in workspaces it leaves.
 
-Collaboration tickets are signed, epoch-scoped JWTs naming the principal and permission. Rotating a
-capability secret keeps the current epoch; revoking access advances it so old tickets stop working.
+Collaboration tickets are signed, epoch-scoped JWTs naming the principal and permission, and the link
+their holder came by with the hash of its secret. Taking access back leaves the document in its room:
+once a changed grant, link, or workspace membership is stored, the server tells its relay, which asks
+the database again what those people may do. Whoever may do nothing more is put out with close code
+`4401`, and an editor who may only view from now on with `4403`, to come back with a fresh ticket. The
+relay asks the same at the door and when a peer refreshes its ticket, so an older ticket never opens
+more than its holder may open now. A deployment without a relay runs peer-to-peer rooms, whose key
+nobody can take back: there, revoking access advances the epoch, and only new tickets carry the next
+room's key. A ban, a deleted account, a document moved to Trash, a link that runs out, and a plan or
+policy that shuts guests out are not told to the relay; they hold at the door, and for whoever is in
+the room once their ticket is refreshed, within five minutes.
 
 ## Live collaboration
 
@@ -438,9 +447,8 @@ for everyone, its owner included: access, listings, share links, invitations, an
 tickets all treat it as gone, and the relay admits nobody to its rooms even with a ticket issued
 before. Its live rooms close and are saved, and its collaboration epoch stays, so restoring it
 gives everything back, edits not yet in a revision included; its open reports count as acted on.
-Revoking a link from the console works as the owner's revocation does: the epoch moves on, so the
-link's guests lose their tickets while members keep editing. Each of these actions goes into the
-activity log.
+Revoking a link from the console works as the owner's revocation does: whoever came by the link leaves
+the document's live rooms while members keep editing. Each of these actions goes into the activity log.
 
 Account pictures live in `user_picture`, one per account, and `user.image` holds the address the
 server serves them from, `/api/pictures/:userId/:version`, where the version is the start of the

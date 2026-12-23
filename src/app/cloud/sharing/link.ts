@@ -27,8 +27,14 @@ import { IS_BROWSER } from '@/constants'
 
 import { cloudShareLinkTabs, rememberShareLinkTab } from '../reports/tabs'
 import { isShutOut, joinLater, stopJoiningLater } from '../rooms/approach'
-import { leaveCloudRoom, leaveRefusedRoom, openCloudDocumentRoom, stopWithTab } from '../rooms/live'
-import { keepWindowChanges, rememberRoom } from '../rooms/newer-version'
+import {
+  leaveClosedRoom,
+  leaveCloudRoom,
+  leaveShutOut,
+  openCloudDocumentRoom,
+  stopWithTab
+} from '../rooms/live'
+import { keepUnsentChanges, keepWindowChanges, rememberRoom } from '../rooms/newer-version'
 import { awaitRoom, awaitRoomAfter, type RoomWait } from '../rooms/wait'
 import { normalizeCloudServerURL } from '../servers/address'
 import { cloudServers } from '../servers/store'
@@ -189,15 +195,6 @@ async function showNewerShared(
 const isTurnedAway = (error: unknown) =>
   isShutOut(error) || (error instanceof CloudAPIError && error.status === 401)
 
-/** Leaves a tab its link no longer opens read-only, what only it changed in an unsaved tab first. */
-async function leaveTurnedAway({ store, documentId }: ShareTab): Promise<void> {
-  try {
-    await keepWindowChanges(store, null, { documentId, name: store.state.documentName })
-  } finally {
-    leaveRefusedRoom(store, { permission: 'view', canSave: false })
-  }
-}
-
 /** Each link tab's latest room join; one that a newer join or another document replaced is stale. */
 const shareJoins = new WeakMap<EditorStore, symbol>()
 
@@ -230,13 +227,14 @@ async function joinShareRoom(tab: ShareTab, begun: RoomWait): Promise<void> {
       wait = await awaitRoomAfter(store, wait, () => showNewerShared(tab, roomEpoch))
       first = await nextTicket()
     }
+    if (current() && first.permission === 'view') await keepUnsentChanges(store, documentId)
   } catch (error) {
     wait.end()
     if (!current()) return
     console.warn('[Cloud] Joining the shared document’s room failed:', error)
     // Read-only meanwhile, rather than take edits nobody receives.
     store.setReadOnly(true)
-    if (isTurnedAway(error)) return leaveTurnedAway(tab)
+    if (isTurnedAway(error)) return leaveShutOut(store, documentId)
     // Only this tab has them until it is in a room again, so closing it asks.
     if (shownDocument(store.graph, documentId)?.leftUnsaved) store.markDocumentChanged()
     joinLater(store, { moving: true, rereads: false }, error, async () => {
@@ -261,8 +259,16 @@ async function joinShareRoom(tab: ShareTab, begun: RoomWait): Promise<void> {
         leaveCloudRoom(store)
         void joinShareRoom(tab, next)
       },
-      // A guest has no account to save with, so leaving is all a refusal changes.
-      onRefused: () => leaveRefusedRoom(store, { permission: first.permission, canSave: false })
+      isTurnedAway,
+      // A guest has no account to save with.
+      onRefused: (code) =>
+        void leaveClosedRoom(store, code, {
+          documentId,
+          permission: first.permission,
+          canSave: false,
+          nextTicket,
+          isTurnedAway
+        }).catch((error: unknown) => console.warn('[Cloud] Leaving the document failed:', error))
     }),
     permission: first.permission,
     readOnly: first.readOnly,

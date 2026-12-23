@@ -1,3 +1,6 @@
+import type { DocumentPermission } from '#cloud/contract'
+
+import type { RelayAuthorization } from './authorize'
 import type { RoomLoadRecord } from './loads'
 import type { CollaborationStateStore } from './persistence'
 
@@ -38,6 +41,12 @@ export type CollaborationRelayOptions = {
    * room is turned away so nobody rejoins the document as it was.
    */
   currentRoomEpoch?: (documentId: string) => Promise<number | null>
+  /**
+   * What a ticket's holder may do in the document now, null once their access was taken back. The
+   * relay asks at the door, when a peer refreshes its ticket, and when it is told of a change
+   * (`accessChanged`). Without it a ticket is good for what it says until it expires.
+   */
+  currentPermission?: (ticket: RelayAuthorization) => Promise<DocumentPermission | null>
   /** How long after a change the room's document is saved. */
   persistDelayMs?: number
   /**

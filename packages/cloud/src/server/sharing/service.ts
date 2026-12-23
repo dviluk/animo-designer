@@ -4,7 +4,7 @@ import type { InvitationDelivery, InvitationOutbox } from '#cloud/server/invitat
 import type { CloudPolicy } from '#cloud/server/policy/policy'
 import type { Kysely } from 'kysely'
 
-import { requireSharingAccess } from './access'
+import { requireSharingAccess, type AccessChangeOptions } from './access'
 import {
   createCapabilityService,
   type DocumentShareCapability,
@@ -16,7 +16,7 @@ import { createInvitationService, type WorkspaceInvitationResolver } from './inv
 
 export type { DocumentShareCapability, ResolvedDocumentShare, ResolvedSharePrincipal }
 
-export type DocumentSharingServiceOptions = {
+export type DocumentSharingServiceOptions = AccessChangeOptions & {
   continuationSecret?: string
   delivery?: InvitationDelivery
   outbox?: InvitationOutbox
@@ -31,7 +31,7 @@ export function createDocumentSharingService(
   options: DocumentSharingServiceOptions = {}
 ) {
   const capabilities = createCapabilityService(database, options)
-  const grants = createGrantService(database)
+  const grants = createGrantService(database, options)
   const invitations = createInvitationService(database, options)
 
   return {

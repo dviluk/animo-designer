@@ -213,6 +213,10 @@ export function createCloudflareCloud(
             runInBackground(relay(c.env, documentId).startOver(documentId)),
           onDocumentTakenDown: (documentId) =>
             runInBackground(relay(c.env, documentId).closeDocument(documentId)),
+          onDocumentAccessChanged: ({ documentIds, of }) =>
+            runInBackground(
+              Promise.all(documentIds.map((id) => relay(c.env, id).accessChanged(id, of)))
+            ),
           onDocumentVersionsChanged: (documentId) =>
             runInBackground(relay(c.env, documentId).announceVersions(documentId)),
           onDocumentCommentsChanged: (documentId, threadId) =>

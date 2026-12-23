@@ -1,8 +1,6 @@
 import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import * as Y from 'yjs'
-
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { initCodec } from '@open-pencil/kiwi/fig/codec'
 import { SceneGraph } from '@open-pencil/scene-graph'
@@ -28,9 +26,9 @@ import {
   openedTwice,
   openRoom,
   runCleanups,
+  savedLayerNames,
   startRelay,
-  until,
-  type Relay
+  until
 } from '#tests/helpers/collab/cloud'
 import { pageNamed, settle, showPage, tabReading } from '#tests/helpers/collab/component-tabs'
 
@@ -467,16 +465,6 @@ describe('Cloud document rooms, opening', () => {
     }).toEqual({ roomUnsaved: true, markedChanged: true, written: true, saves: true })
   })
 })
-
-/** The names of the layers the relay saved for a document's room. */
-function savedLayerNames(relay: Relay, documentId: string): string[] {
-  const saved = relay.rooms.get(`${documentId}:0`)
-  if (!saved) return []
-  const doc = new Y.Doc()
-  if (saved.snapshot) Y.applyUpdate(doc, saved.snapshot)
-  for (const update of saved.updates) Y.applyUpdate(doc, update)
-  return [...doc.getMap<Y.Map<unknown>>('nodes').values()].map((node) => String(node.get('name')))
-}
 
 /** Cover with one card, Screens with three frames, and More with two, saved as a stored file. */
 async function threePageFile(): Promise<Uint8Array> {

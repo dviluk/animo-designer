@@ -15,12 +15,14 @@ import {
   type DocumentDownload
 } from '#cloud/contract'
 import { userIdText, type CloudDatabase } from '#cloud/server/db'
+import type { DocumentAccessChange } from '#cloud/server/documents/access'
 import { DocumentNotFoundError } from '#cloud/server/documents/errors'
 import { unmarkPurged } from '#cloud/server/documents/purge'
 import type { DocumentService } from '#cloud/server/documents/service'
 import type { TransactionalEmailService } from '#cloud/server/email'
 import type { ObjectStore } from '#cloud/server/objects'
 import { tellReporters } from '#cloud/server/reports'
+import { advanceCollaborationEpoch } from '#cloud/server/sharing/access'
 import { dateString } from '#cloud/server/sharing/contracts'
 import { uniq } from 'es-toolkit'
 import type { ExpressionBuilder, Kysely, Transaction } from 'kysely'
@@ -232,6 +234,8 @@ export type AdminDocumentServiceOptions = {
    * and a restore loses no edit.
    */
   closeRooms?: (documentId: string) => void
+  /** Tells the relay who a revoked link let in; without it their room is peer-to-peer and moves on. */
+  onAccessChanged?: (change: DocumentAccessChange) => void
   /** How long a document deleted forever waits before cleanup destroys it; 0 when not given. */
   purgeGraceMs?: number
   /** The workspace whose documents are the deployment's community gallery, if it has one. */
@@ -509,28 +513,26 @@ export function createAdminDocumentService(
     },
 
     /**
-     * Revokes a share link for good, as its owner can: the collaboration epoch moves on, so the
-     * link's guests lose their tickets, while members keep editing.
+     * Revokes a share link for good, as its owner can: whoever came by it leaves the document's live
+     * room, while members keep editing.
      */
     async revokeShare(actorId: string, shareId: string): Promise<void> {
-      await database.transaction().execute(async (transaction) => {
+      const documentId = await database.transaction().execute(async (transaction) => {
         const share = await transaction
           .selectFrom('documentShare')
           .select(['id', 'documentId', 'revokedAt'])
           .where('id', '=', shareId)
           .forUpdate()
           .executeTakeFirstOrThrow()
-        if (share.revokedAt) return
+        if (share.revokedAt) return null
         await transaction
           .updateTable('documentShare')
           .set({ revokedAt: new Date(), updatedAt: new Date() })
           .where('id', '=', shareId)
           .execute()
-        await transaction
-          .updateTable('document')
-          .set((expression) => ({ collaborationEpoch: expression('collaborationEpoch', '+', 1) }))
-          .where('id', '=', share.documentId)
-          .execute()
+        if (!options.onAccessChanged) {
+          await advanceCollaborationEpoch(transaction, share.documentId)
+        }
         await auditContentAction(
           transaction,
           actorId,
@@ -538,7 +540,9 @@ export function createAdminDocumentService(
           { type: 'document-share', id: shareId },
           { documentId: share.documentId }
         )
+        return share.documentId
       })
+      if (documentId) options.onAccessChanged?.({ documentIds: [documentId], of: { shareId } })
     }
   }
 }

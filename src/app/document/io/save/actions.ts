@@ -12,6 +12,7 @@ import type { DocumentSourceAccess } from '@/app/document/io/types'
 import { createDocumentWriter } from '@/app/document/io/write'
 import type { StorageCoverDrawer } from '@/app/integrations/storage/types'
 import { rememberRecentFile } from '@/app/recent-files'
+import { editsAtSave } from '@/app/storage/shown'
 import { IS_TAURI } from '@/constants'
 
 type SaveActionsOptions = Omit<
@@ -95,8 +96,9 @@ export function createSaveActions({
     const downloadName = getDownloadName()
     if (hasWritableSource()) {
       return withProgress(async (progress) => {
+        const editsIn = editsAtSave(getGraph(), storageBinding)
         const { stream, version } = await buildVersionedFigStream()
-        const wrote = await writeFile(progress.track(stream), version)
+        const wrote = await writeFile(progress.track(stream), version, editsIn)
         if (wrote && !storageBinding) setSourceIdentity({ handle: fileHandle, path: filePath })
         return wrote
       })

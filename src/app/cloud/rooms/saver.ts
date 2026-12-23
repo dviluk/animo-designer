@@ -60,7 +60,7 @@ async function replaceQueuedFile(store: EditorStore, documentId: string): Promis
   const shown = shownDocument(store.graph, documentId)
   if (!meta?.hasFig || meta.syncStatus === 'synced' || !shown) return
   const roomHasEdits =
-    meta.editsIn === 'room' || (meta.editsIn === 'room-copy' && meta.roomEpoch === shown.roomEpoch)
+    meta.editsIn === 'room' || (meta.editsIn !== undefined && meta.roomEpoch === shown.roomEpoch)
   const binding = store.getStorageBinding()
   if (binding && !roomHasEdits && isAnotherWindows(store, meta)) {
     await keepDeviceFile(binding, store.state.documentName, meta)
@@ -76,12 +76,13 @@ async function replaceQueuedFile(store: EditorStore, documentId: string): Promis
  * in it, unless that revision is a restore, which moves the room on instead. The saver saves
  * whatever edits the room holds unsaved, its own or anyone's, and once the server has them tells
  * the room so. All of that waits until the room said what it holds: before, the tab shows only its
- * own file. Returns whether this tab saves now.
+ * own file. `canSave` says whether the tab may be the saver at all, asked at each election. Returns
+ * whether this tab saves now.
  */
 export function followSaver(
   store: EditorStore,
   session: RoomSession,
-  canSave: boolean,
+  canSave: () => boolean,
   roomIsCurrent: () => Promise<boolean>
 ): () => boolean {
   let saving: boolean | null = null
@@ -96,7 +97,8 @@ export function followSaver(
   })
 
   async function decide() {
-    const saver = electCloudSaver(session.presence(), { clientId: session.clientId, canSave })
+    const self = { clientId: session.clientId, canSave: canSave() }
+    const saver = electCloudSaver(session.presence(), self)
     const next = saver === session.clientId
     if (next === saving) return
     saving = next

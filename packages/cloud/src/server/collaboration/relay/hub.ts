@@ -4,11 +4,13 @@ import {
   RELAY_CLOSE,
   type RelayServerFrame
 } from '#cloud/contract'
+import type { DocumentAccessChange } from '#cloud/server/documents/access'
 import { logCloud, loggedError } from '#cloud/server/logging'
 
 import { COLLAB_ACTIONS, MAX_COLLAB_MESSAGE_BYTES, RELAY_SERVER_PEER } from '@open-pencil/collab'
 import { DEADLINE_MS, SECOND_MS } from '@open-pencil/std/timing'
 
+import { createPeerAccess, type Refusal } from './access'
 import { createAgentToolCalls, mayHostTools, toolRequest } from './agent-tools'
 import { ticketIds, type RelayAuthorization } from './authorize'
 import { stampAwareness } from './awareness'
@@ -55,6 +57,9 @@ export type { RelayConnection, RelaySocket } from './connection'
 
 /** Messages a viewer may send; their document writes never leave the relay. */
 const VIEWER_ACTIONS = new Set<string>([COLLAB_ACTIONS.syncStep1, COLLAB_ACTIONS.awareness])
+
+const RESTORED: Refusal = { code: RELAY_CLOSE.restored, reason: 'The document was restored' }
+const ROOM_FULL: Refusal = { code: RELAY_CLOSE.roomFull, reason: 'Collaboration room is full' }
 
 export type CollaborationRelay = ReturnType<typeof createCollaborationRelay>
 
@@ -199,7 +204,9 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     if (!compactionDue(content, maximumRoomBytes)) return
     const editor = [...room.peers.values()].find(
       (peer) =>
-        peer.authorization.permission === 'edit' && !content.asked.has(peer.id) && current(peer)
+        peer.authorization.permission === 'edit' &&
+        !content.asked.has(peer.id) &&
+        access.current(peer)
     )
     if (!editor) return
     content.compactionAsked = { at: Date.now(), peerId: editor.id }
@@ -223,7 +230,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     const recipients = target
       ? [room.peers.get(target)]
       : [...room.peers.values()].filter((peer) => peer !== from)
-    sendAll(deliverable(recipients.flatMap((peer) => (peer ? [peer] : []))), frame)
+    sendAll(access.deliverable(recipients.flatMap((peer) => (peer ? [peer] : []))), frame)
   }
 
   /** Handles a message to the relay's own peer. */
@@ -235,7 +242,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     payload: Uint8Array
   ) {
     if (namespace === COLLAB_ACTIONS.syncStep1) {
-      const present = () => room.peers.get(peer.id) === peer && current(peer)
+      const present = () => access.isPresent(peer) && access.current(peer)
       answerSyncRequest(content, peer, payload, compress, present)
     } else if (
       namespace === COLLAB_ACTIONS.syncReply &&
@@ -295,33 +302,16 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     forward(room, peer, namespace, target, forwarded)
   }
 
-  /**
-   * Whether the peer's ticket still holds, closing its socket when it lapsed. It is checked when
-   * the relay hears from the peer and before it sends the peer anything, never by a timer, so a
-   * runtime can set an idle relay aside while sockets stay open.
-   */
-  function current(peer: RelayPeer): boolean {
-    if (Date.now() < peer.authorization.expiresAt) return true
-    peer.socket.close(RELAY_CLOSE.expired, 'Collaboration ticket expired')
-    return false
-  }
-
-  /** The sockets of peers whose tickets still hold. */
-  function deliverable(peers: Iterable<RelayPeer>): RelaySocket[] {
-    return [...peers].filter(current).map((peer) => peer.socket)
-  }
+  /** Everyone in the document's rooms. */
+  const peersOf = (documentId: string) =>
+    [...rooms.values()]
+      .filter((room) => room.identity.documentId === documentId)
+      .flatMap((room) => [...room.peers.values()])
 
   /** Sends a server message to every peer in the document's rooms. */
   function announce(documentId: string, namespace: string, payload: Uint8Array) {
     const frame: RelayServerFrame = { type: 'message', namespace, from: RELAY_SERVER_PEER, payload }
-    sendAll(
-      deliverable(
-        [...rooms.values()]
-          .filter((room) => room.identity.documentId === documentId)
-          .flatMap((room) => [...room.peers.values()])
-      ),
-      frame
-    )
+    sendAll(access.deliverable(peersOf(documentId)), frame)
   }
 
   function remember(peer: RelayPeer) {
@@ -340,7 +330,8 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
       peer.socket.close(RELAY_CLOSE.unauthorized, 'Expected a collaboration ticket')
       return undefined
     }
-    if (!current(peer)) return undefined
+    // A socket goes on delivering what its peer sent before it heard that it was put out.
+    if (!access.isPresent(peer) || !access.current(peer)) return undefined
     const { namespace, target, payload } = frame
     if (room.content || !needsDocument(namespace, target)) {
       handleMessage(room, room.content, peer, namespace, target, payload)
@@ -350,7 +341,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     return contentOf(room).then(
       (content) => {
         // The peer may have left, or its ticket lapsed, while the document loaded.
-        if (room.peers.get(peer.id) !== peer || !current(peer)) return undefined
+        if (!access.isPresent(peer) || !access.current(peer)) return undefined
         handleMessage(room, content, peer, namespace, target, payload)
         loadHeld(room)
         return undefined
@@ -368,6 +359,14 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
       report('Answering a collaboration peer failed', error, ticketIds(authorization))
     )
 
+  const access = createPeerAccess({
+    currentPermission: options.currentPermission,
+    rooms,
+    remember,
+    depart,
+    report: (message, error, ticket) => report(message, error, ticketIds(ticket))
+  })
+
   async function admit(
     socket: RelaySocket,
     authorization: RelayAuthorization
@@ -375,22 +374,23 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     let room: Room
     let limit: number | null | undefined
     let epoch: number | null | undefined
+    let refusal: Refusal | null
+    let asked: number
     // The room's last peer may have left while it opened, or a restore or takedown ended it; a
-    // closed room takes no newcomers. The limit and epoch are read once the room is open, so
-    // neither a restore nor a takedown can slip between.
+    // closed room takes no newcomers. The limit, epoch, and access are read once the room is open,
+    // so neither a restore, a takedown, nor a change of access can slip between.
     do {
       room = await openRoom(authorization)
       limit = await options.maximumParticipants?.(authorization.documentId)
       epoch = await options.currentRoomEpoch?.(authorization.documentId)
-    } while (rooms.get(room.id) !== room)
-    if (epoch != null && authorization.roomEpoch < epoch) {
-      socket.close(RELAY_CLOSE.restored, 'The document was restored')
-      if (room.peers.size === 0) await leaveRoom(room)
-      return null
-    }
+      asked = access.changes()
+      refusal = await access.refusalOf(authorization)
+    } while (rooms.get(room.id) !== room || asked !== access.changes())
+    if (epoch != null && authorization.roomEpoch < epoch) refusal = RESTORED
     const capacity = Math.min(limit ?? Number.POSITIVE_INFINITY, options.maximumConnectionsPerRoom)
-    if (room.peers.size >= capacity) {
-      socket.close(RELAY_CLOSE.roomFull, 'Collaboration room is full')
+    if (room.peers.size >= capacity) refusal ??= ROOM_FULL
+    if (refusal) {
+      socket.close(refusal.code, refusal.reason)
       if (room.peers.size === 0) await leaveRoom(room)
       return null
     }
@@ -407,7 +407,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
       peerId: peer.id,
       peers: [RELAY_SERVER_PEER, ...room.peers.keys()]
     })
-    sendAll(deliverable(room.peers.values()), { type: 'join', peerId: peer.id })
+    sendAll(access.deliverable(room.peers.values()), { type: 'join', peerId: peer.id })
     room.peers.set(peer.id, peer)
     // Ask for what the newcomer has that the room lacks, such as edits made offline.
     if (authorization.permission === 'edit') {
@@ -453,7 +453,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     // A compaction it was asked for ends with it, so the next change asks another editor.
     if (content?.compactionAsked?.peerId === peer.id) content.compactionAsked = null
     content?.asked.delete(peer.id)
-    sendAll(deliverable(room.peers.values()), { type: 'leave', peerId: peer.id })
+    sendAll(access.deliverable(room.peers.values()), { type: 'leave', peerId: peer.id })
     void leaveRoom(room)
   }
 
@@ -468,7 +468,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
     maximumUpdateBytes: maximumRoomBytes,
     authTimeoutMs,
     admit,
-    refreshed: remember,
+    refresh: (peer, ticket) => access.refresh(peer, ticket),
     deliver,
     depart,
     report: (message, error, authorization) => {
@@ -506,7 +506,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
       room.peers.set(peer.id, peer)
       const connection = openRelayConnection(socket, peer, connectionRelay)
       // After the runtime holds the connection, which its socket's close reports to.
-      queueMicrotask(() => current(peer))
+      queueMicrotask(() => access.current(peer))
       return connection
     },
 
@@ -521,7 +521,7 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
         rooms.delete(room.id)
         if (room.persistTimer) clearTimeout(room.persistTimer)
         for (const peer of room.peers.values()) {
-          peer.socket.close(RELAY_CLOSE.restored, 'The document was restored')
+          peer.socket.close(RESTORED.code, RESTORED.reason)
         }
         agentTools.abandon((waiting) => room.peers.get(waiting.id) === waiting)
         room.peers.clear()
@@ -545,23 +545,24 @@ export function createCollaborationRelay(options: CollaborationRelayOptions) {
       }
     },
 
+    /** Holds whoever a stored change is about to what they may do now; everyone else goes on. */
+    accessChanged: ({ documentIds, of }: DocumentAccessChange) =>
+      access.changed(documentIds.flatMap(peersOf), of),
+
     /**
      * Runs a design tool an app called on the document through an editor of the person whose
      * token made the call: the one of theirs that joined last among those that run tools.
      */
     callTool(documentId: string, userId: string, call: AgentToolCall): Promise<AgentToolOutcome> {
-      const hosts = [...rooms.values()]
-        .filter((room) => room.identity.documentId === documentId)
-        .flatMap((room) => [...room.peers.values()])
-        .filter(
-          (peer) =>
-            peer.toolHost &&
-            // A refreshed ticket may have lowered the permission it offered with.
-            mayHostTools(peer) &&
-            peer.authorization.principal.kind === 'user' &&
-            peer.authorization.principal.userId === userId &&
-            current(peer)
-        )
+      const hosts = peersOf(documentId).filter(
+        (peer) =>
+          peer.toolHost &&
+          // A refreshed ticket may have lowered the permission it offered with.
+          mayHostTools(peer) &&
+          peer.authorization.principal.kind === 'user' &&
+          peer.authorization.principal.userId === userId &&
+          access.current(peer)
+      )
       const host = hosts.at(-1)
       if (!host) return Promise.resolve({ ok: false, failure: 'editor_not_open' })
       return agentTools.call(host, toolRequest(call))

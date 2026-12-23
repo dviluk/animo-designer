@@ -10,7 +10,8 @@ import {
   DocumentNotFoundError,
   DocumentShareInvalidError,
   relayDocumentLookups,
-  resolveDocumentAccess
+  resolveDocumentAccess,
+  type DocumentAccessChange
 } from '#cloud/server'
 import { listDocuments } from '#cloud/server/documents/repository'
 import { decryptTransactionalEmailPayload } from '#cloud/server/email'
@@ -148,6 +149,29 @@ describe('document takedown', () => {
           subjectId: capability.share.id
         }
       ])
+    } finally {
+      await context.runtime.close()
+    }
+  })
+
+  test('tells the relay of a link it revoked, once, and moves nobody to another room', async () => {
+    const { context, capability } = await seed()
+    try {
+      const told: DocumentAccessChange[] = []
+      const documents = createAdminDocumentService(context.runtime.database, {
+        onAccessChanged: (change) => told.push(change)
+      })
+      await documents.revokeShare(ADMIN, capability.share.id)
+      await documents.revokeShare(ADMIN, capability.share.id)
+      expect(told).toEqual([
+        { documentIds: [context.documentId], of: { shareId: capability.share.id } }
+      ])
+      const { collaborationEpoch } = await context.runtime.database
+        .selectFrom('document')
+        .select('collaborationEpoch')
+        .where('id', '=', context.documentId)
+        .executeTakeFirstOrThrow()
+      expect(collaborationEpoch).toBe(0)
     } finally {
       await context.runtime.close()
     }

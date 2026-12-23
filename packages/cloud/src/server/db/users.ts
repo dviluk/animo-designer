@@ -1,4 +1,5 @@
-import type { ExpressionBuilder } from 'kysely'
+import type { ExpressionBuilder, Kysely } from 'kysely'
+import * as v from 'valibot'
 
 import type { CloudDatabase } from './tables'
 
@@ -19,4 +20,26 @@ export function isBannedNow(expression: ExpressionBuilder<CloudDatabase, 'user'>
       expression('user.banExpires', '>', new Date())
     ])
   ])
+}
+
+/** An account ID as the user table keys it; other IDs, such as an old `createdBy`, name no account. */
+const accountIdSchema = v.pipe(v.string(), v.uuid())
+
+/**
+ * Whether any of these people is banned, for a ban that has not run out. The IDs are matched as the
+ * user table keys them, so the lookup uses its index.
+ */
+export async function anyBanned(
+  database: Kysely<CloudDatabase>,
+  userIds: string[]
+): Promise<boolean> {
+  const accounts = userIds.filter((id) => v.is(accountIdSchema, id))
+  if (accounts.length === 0) return false
+  const banned = await database
+    .selectFrom('user')
+    .select('id')
+    .where('id', 'in', accounts)
+    .where(isBannedNow)
+    .executeTakeFirst()
+  return banned !== undefined
 }

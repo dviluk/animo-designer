@@ -1,15 +1,19 @@
 import { effectScope, onScopeDispose, shallowRef, watch } from 'vue'
 
 import { cloudRoomImages, cloudTicketRelayJoin } from '@open-pencil/cloud/client'
-import type { CollaborationTicket } from '@open-pencil/cloud/contract'
+import { type CollaborationTicket, RELAY_CLOSE } from '@open-pencil/cloud/contract'
 import { type JoinCollabRoom, RELAY_SERVER_PEER, type RoomImageStore } from '@open-pencil/collab'
+import { messageStores } from '@open-pencil/vue/i18n'
 
 import { beginHoldingEdits, dropHeldEdits } from '@/app/collab/held-edits'
 import { leaveRoom, openDocumentRoom, roomForStore } from '@/app/collab/rooms'
-import type { RoomIdentity, RoomSession } from '@/app/collab/session'
+import type { RoomIdentity } from '@/app/collab/session'
+import { pauseEdits } from '@/app/editor/edit-pause'
 import type { EditorStore } from '@/app/editor/session'
 import { storageFetch } from '@/app/integrations/storage/s3/fetch'
-import { leaveShownRoom, shownDocument } from '@/app/storage/shown'
+import { toast } from '@/app/shell/ui'
+import { leaveShownRoom, rememberShown, shownDocument } from '@/app/storage/shown'
+import { dropCanvasUploads } from '@/app/storage/sync'
 import { allTabs, getTabForStore, getTabsSnapshot } from '@/app/tabs'
 
 import { cloudCommentsChanged } from '../comments/followers'
@@ -18,9 +22,10 @@ import { cloudConnection, cloudConnections, type CloudSessionState } from '../se
 import { cloudShareTarget } from '../sharing/document'
 import { versionsChanged } from '../versions/history'
 import { serveRoomAgentTools } from './agent-tools'
-import { joinLater, stopJoiningLater, ticketToJoin, type RoomApproach } from './approach'
+import { isShutOut, joinLater, stopJoiningLater, ticketToJoin, type RoomApproach } from './approach'
 import { accountRoomIdentity } from './identity'
-import { rememberRoom } from './newer-version'
+import { keepFileLeftHere, keepWindowChanges, rememberRoom } from './newer-version'
+import { followRelay } from './relay'
 import { electCloudSaver, followSaver } from './saver'
 import { shareRoomUploads, uploadStoredDocument } from './upload'
 import { awaitRoom, waitForTicket, type RoomWait } from './wait'
@@ -48,34 +53,6 @@ function setAtStorageLimit(store: EditorStore, atLimit: boolean) {
   if (atLimit) next.add(store)
   else next.delete(store)
   cloudRoomsAtStorageLimit.value = next
-}
-
-/**
- * Says the room keeps the tab's edits while the relay is in it: the relay logs each edit it
- * forwards, so the tab saves only checkpoints and closes without asking. It is in once it answers
- * the tab's state, which it does on every connection, and out once it leaves.
- */
-function followRelay(store: EditorStore, session: RoomSession) {
-  const relayOnly = (handler: () => void) => (peerId: string) => {
-    if (peerId === RELAY_SERVER_PEER) handler()
-  }
-  onScopeDispose(
-    session.onSynced(
-      relayOnly(() => {
-        store.state.roomKeepsEdits = true
-      })
-    )
-  )
-  onScopeDispose(
-    session.onPeerLeave(
-      relayOnly(() => {
-        store.state.roomKeepsEdits = false
-      })
-    )
-  )
-  onScopeDispose(() => {
-    store.state.roomKeepsEdits = false
-  })
 }
 
 /**
@@ -157,8 +134,10 @@ export function openCloudDocumentRoom(
       session.shareDocument({ stored: !store.hasUnsavedChanges() })
     })
     onScopeDispose(stopSynced)
+    // A tab the relay put out is alone in its room till it leaves, which makes it no saver.
+    const maySave = () => canSave && !cloudRoomsRefused.value.has(store)
     // Unsure whether the document moved on, the saver waits rather than overwrite a restore.
-    const saving = followSaver(store, session, canSave, async () => {
+    const saving = followSaver(store, session, maySave, async () => {
       const current = options.roomIsCurrent ? await options.roomIsCurrent().catch(() => null) : true
       if (current === false) options.onRestored?.()
       return current === true
@@ -245,6 +224,88 @@ export function leaveRefusedRoom(
 }
 
 /**
+ * Leaves a tab whose person may no longer open its document read-only, and says so. What reached
+ * the document is in it and is not saved again; what only the tab has goes to an unsaved tab.
+ */
+export async function leaveShutOut(store: EditorStore, documentId: string): Promise<void> {
+  const name = store.state.documentName
+  // While the copy is made as well, which takes seconds for a large document.
+  store.setReadOnly(true)
+  store.state.autosaveEnabled = false
+  try {
+    if (!(await keepWindowChanges(store, null, { documentId, name, access: 'ended' }))) {
+      toast.warning(messageStores['cloud/editor'].get().accessEnded({ name }), undefined, {
+        sticky: true
+      })
+    }
+    store.markDocumentSaved()
+    // A link's tab uploads nothing; what waits is of the person's own tab on the document.
+    if (store.getStorageBinding()) {
+      await keepFileLeftHere(store, documentId, 'ended')
+      await dropCanvasUploads(documentId)
+    }
+  } finally {
+    leaveRefusedRoom(store, { permission: 'view', canSave: false })
+  }
+}
+
+/**
+ * Takes a tab out of the room whose relay closed on it for good, with `code`. One it may no longer
+ * be in for want of access edits and saves nothing from that moment; the server then says whether
+ * the access ended, as `isTurnedAway` tells of its refusal, or only the room's hold on the tab.
+ * While the server can't say, the relay's word stands, and the tab only shows what it has.
+ */
+export async function leaveClosedRoom(
+  store: EditorStore,
+  code: number,
+  room: {
+    documentId: string
+    permission: 'edit' | 'view'
+    canSave: boolean
+    nextTicket: () => Promise<CollaborationTicket>
+    isTurnedAway: (error: unknown) => boolean
+  }
+): Promise<void> {
+  if (code !== RELAY_CLOSE.unauthorized) {
+    leaveRefusedRoom(store, room)
+    return
+  }
+  // First, since a tab saves what it shows as soon as its room no longer keeps it.
+  store.state.autosaveEnabled = false
+  const resume = pauseEdits(store)
+  try {
+    setRefused(store, true)
+    // An edit the pause ended is counted in a microtask, and the room has to know of it.
+    await Promise.resolve()
+    leaveCloudRoom(store)
+    // Whatever reached the room is in the document, stored or not; what was held for it did not.
+    const { leftUnsent } = rememberShown(store.graph, room.documentId, {})
+    const unsent = dropHeldEdits(store) || leftUnsent
+    const access = await room.nextTicket().then(
+      () => 'open' as const,
+      (error: unknown) => (room.isTurnedAway(error) ? ('ended' as const) : ('unknown' as const))
+    )
+    // The tab closed, shows another document, or was told to join again.
+    if (!cloudRoomsRefused.value.has(store) || !shownDocument(store.graph, room.documentId)) return
+    if (access === 'open') {
+      leaveRefusedRoom(store, room)
+      return
+    }
+    rememberShown(store.graph, room.documentId, { leftUnsaved: unsent, leftUnsent: unsent })
+    if (access === 'ended') {
+      await leaveShutOut(store, room.documentId)
+      return
+    }
+    // Closing the tab asks only about what the room never got.
+    if (unsent) store.markDocumentChanged()
+    else store.markDocumentSaved()
+    leaveRefusedRoom(store, { permission: 'view', canSave: false })
+  } finally {
+    resume()
+  }
+}
+
+/**
  * Joins a refused tab's room again, showing the document as the server holds it. A rejoin that
  * fails, or ends without a room, leaves the tab refused, so it can try again.
  */
@@ -295,8 +356,13 @@ function openTicketRoom(
   ticket: CollaborationTicket,
   serverURL: string
 ): ReturnType<typeof openCloudDocumentRoom> {
-  // One that fails tries again by itself.
-  const restart = () => void restartCloudRoom(store).catch(() => undefined)
+  // One that fails tries again by itself, unless the document is no longer this account's to open.
+  const restart = () =>
+    void restartCloudRoom(store)
+      .catch((error: unknown) =>
+        isShutOut(error) ? leaveShutOut(store, binding.documentId) : undefined
+      )
+      .catch((error: unknown) => console.warn('[Cloud] Leaving the document failed:', error))
   const account = cloudConnection(server.id).account
   joinedAs.set(store, { serverId: server.id, accountId: account?.id ?? null })
   return openCloudDocumentRoom(store, {
@@ -307,7 +373,15 @@ function openTicketRoom(
     roomId: ticket.roomId,
     transport: cloudTicketRelayJoin(serverURL, ticket, nextTicket, {
       onRestored: restart,
-      onRefused: () => leaveRefusedRoom(store, { permission: ticket.permission, canSave: true })
+      isTurnedAway: isShutOut,
+      onRefused: (code) =>
+        void leaveClosedRoom(store, code, {
+          documentId: binding.documentId,
+          permission: ticket.permission,
+          canSave: true,
+          nextTicket,
+          isTurnedAway: isShutOut
+        }).catch((error: unknown) => console.warn('[Cloud] Leaving the document failed:', error))
     }),
     permission: ticket.permission,
     readOnly: ticket.readOnly,
@@ -415,6 +489,8 @@ const restarting = new WeakSet<EditorStore>()
 export function leaveCloudRoom(store: EditorStore): void {
   // While the room can still say which of the tab's edits are saved.
   leaveShownRoom(store.graph)
+  // The relay goes on keeping what it has, which the tab would otherwise save again on its own.
+  if (store.state.roomKeepsEdits) store.markDocumentSaved()
   const live = liveRooms.get(store)
   live?.stopWatching()
   live?.room.stop()

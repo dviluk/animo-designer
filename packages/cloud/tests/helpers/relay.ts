@@ -33,6 +33,8 @@ export type RelayTicketOptions = {
   roomEpoch?: number
   roomId?: string
   expiresInSeconds?: number
+  /** The link its holder came by, with the hash of the secret they had. */
+  share?: { id: string; secretHash: string }
 }
 
 export async function relayTicket(options: RelayTicketOptions): Promise<string> {
@@ -44,6 +46,7 @@ export async function relayTicket(options: RelayTicketOptions): Promise<string> 
     principal: options.principal,
     permission: options.permission,
     roomEpoch,
+    share: options.share,
     serverEnforcedWrites: true
   })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
@@ -78,7 +81,14 @@ export type TestRelayClient = {
   messages(namespace: string): Extract<RelayServerFrame, { type: 'message' }>[]
 }
 
-export function connectTestClient(connect: (socket: RelaySocket) => RelayConnection) {
+/**
+ * `closesSlowly` is a client whose socket still delivers what it sends after the relay closed it, as
+ * a network does until the client answers the close.
+ */
+export function connectTestClient(
+  connect: (socket: RelaySocket) => RelayConnection,
+  { closesSlowly = false }: { closesSlowly?: boolean } = {}
+) {
   const client: Omit<TestRelayClient, 'connection'> = {
     frames: [],
     closed: null,
@@ -114,7 +124,7 @@ export function connectTestClient(connect: (socket: RelaySocket) => RelayConnect
     close(code, reason) {
       if (client.closed) return
       client.closed = { code, reason }
-      connection.closed()
+      if (!closesSlowly) connection.closed()
     }
   })
   return Object.assign(client, { connection })
@@ -196,9 +206,10 @@ export function startTestRelay(options: Partial<CollaborationRelayOptions> = {})
 export async function joinTestRelay(
   hub: CollaborationRelay,
   documentId: string,
-  ticket: Partial<RelayTicketOptions> = {}
+  ticket: Partial<RelayTicketOptions> = {},
+  behaviour?: Parameters<typeof connectTestClient>[1]
 ) {
-  const client = connectTestClient((socket) => hub.connect(socket))
+  const client = connectTestClient((socket) => hub.connect(socket), behaviour)
   client.send({
     type: 'auth',
     token: await relayTicket({

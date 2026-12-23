@@ -1,11 +1,11 @@
 # animo-designer: what this fork changes, and how its server image is built
 
 `dviluk/animo-designer` mirrors `open-pencil/open-pencil` for one self-hosted Cloud server on one of our own machines.
-It carries sixteen small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
-and twelve with none: the fifth, sixth, eighth, tenth, eleventh, thirteenth, fourteenth and fifteenth are fixes, the
-seventh raises a limit, the ninth keeps the pages from naming this server to other sites, the twelfth sends nothing
-to upstream's analytics or error reports, whatever a build or the server's settings say, and the sixteenth makes a large
-design's room answer sooner.
+It carries eighteen small changes of its own: four behind a build setting whose absence keeps upstream's behaviour,
+and fourteen with none: the fifth, sixth, eighth, tenth, eleventh, thirteenth, fourteenth, fifteenth, seventeenth and
+eighteenth are fixes, the seventh raises a limit, the ninth keeps the pages from naming this server to other sites, the
+twelfth sends nothing to upstream's analytics or error reports, whatever a build or the server's settings say, and the
+sixteenth makes a large design's room answer sooner.
 Everything else of ours lives outside this repository: the server's compose and settings files, its data folders and its
 secrets.
 
@@ -620,11 +620,8 @@ secrets.
 - **The limits:**
   - A server from before this change names no revision. A window that never was in a room of the design then joins as
     before; one that was goes by the room.
-  - Taking back someone's access, or a link, moves a design to a new room as well. What a window had changed without a
-    connection goes to a copy then too, though the design wasn't restored.
-  - It doesn't end the old room, as a restore does, so windows move on one by one as their tickets run out, up to some
-    minutes apart. What the last ones save meanwhile can be replaced by a window that moved on before them. That was so
-    before this change; the fix is to end the room as the access is taken back.
+  - Taking back someone's access, or a link, moved a design to a new room as well, without ending the old one, so what
+    the last windows there saved could be replaced. The eighteenth change ends that: only a restore moves a design.
   - The window that saves for the room also holds what others changed in it since the last save. When the design moves
     on at that moment, those changes can be in two copies: its own, and that of whoever made them.
   - Two windows of one browser share one file on the device. When both save without a connection the last one stays, so
@@ -655,6 +652,91 @@ secrets.
   (both new), cases in `share-link.test.ts` and `waiting.test.ts` beside it, `tests/app/storage/local-store.test.ts`,
   `packages/collab/tests/saves.test.ts`, `collaboration/service.test.ts` and `documents/versions.test.ts` in
   `packages/cloud/tests/integration/server/`, and `tests/app/cloud/documents/unsaved-copy-name.test.ts` (new).
+
+## The eighteenth change: an access taken back ends at once, and everyone else goes on drawing
+
+- **What upstream does:** taking back someone's access to a design, or a link, raises the number of the design's room
+  (`collaborationEpoch`). Nobody in the room is told. Everyone's window moves to the new room by itself as its ticket
+  runs out, up to five minutes apart, so for some minutes people draw in two rooms, and what one of them saves can be
+  replaced by the other's. The person who lost the access goes on drawing and saving until their ticket runs out.
+  Removing someone from the workspace, making them a viewer, or renewing a link didn't reach the room at all.
+- **Why we change it:** someone who may no longer open a design must be out of it at once, and nobody who is still
+  drawing may lose work because of someone else's access.
+- **What it does:**
+  - **The room stays.** Only a restore moves a design to another room now. The others go on in the same room: nothing is
+    read again, no copy is made, and nothing is said to them.
+  - **The person is out at once.** Once the change is stored, the server tells its relay whose access changed
+    (`accessChanged`): a person's, by a change of their access to the design or of their place in its workspace, or that
+    of whoever came by a link, when it is changed, renewed or revoked, by its owner or on the admin pages. The relay asks
+    the database again what they may do (`currentPermission`). Who may do nothing more is put out, and nothing they send
+    after that is taken.
+  - **What counts is the way they came in.** Someone who opened the design from Home stays in while any access of their
+    own is left. Whoever opened it by a link is out once that link is renewed or revoked, a member of the workspace too:
+    the design still opens for them from Home.
+  - **Who may only view from now on** comes back into the same room at once, to look. What they had drawn and the room
+    never got, as without a connection, goes to an unsaved tab first, and a line says so: the room takes no edits from
+    someone who only views. That holds after a reload too, and for what another window of theirs, closed since, saved on
+    this device and never sent. A copy that can't be made is tried again before the window joins. What the relay had as
+    the window lost it is in the design, and no copy is made of it: this device's file now says so (`relay` in
+    `LocalEditsPlace`). A restore still keeps a copy of such a file, as before.
+  - **An old ticket opens nothing.** The relay asks the same at the door and at each renewed ticket, and goes by the
+    lower of what the ticket says and what the person may do now. A ticket that came by a link carries that link and its
+    secret's hash, so a renewed link shuts out whoever had the old one.
+  - **Their window** takes no edits and saves nothing from that moment, stays open to look at what it showed, and says so
+    in one line that stays until it is closed. What they had drawn is in the design, and is not saved over it. Only what
+    never reached the room, as an edit made without a connection, goes to an unsaved tab, and the line says that instead.
+    What another window of theirs, closed since, saved on this device and never sent goes to a tab of its own.
+  - **A window that signs out and stays open** no longer writes the room's edits to the device again, which could make a
+    second copy of them after a restore. The room has them.
+- **The limits:**
+  - These are not told to the relay: a banned person, a deleted account, a design moved to Trash or deleted with its
+    owner's account, a link that runs out on its date, a link whose maker, or whose design's maker, is banned, and a plan
+    or policy that no longer lets guests in. Nobody comes in that way any more, and whoever is in the room is out when
+    their ticket is renewed, five minutes later at most.
+  - A member put out because their link was renewed or revoked reads that they no longer have access, although the design
+    still opens for them from Home.
+  - An edit made in the instant between the change and the window hearing of it isn't taken, and nothing says so. Nor is
+    a path still being drawn at that moment. When the person may still view, their window goes on showing such an edit,
+    and nobody else sees it.
+  - A window whose connection died takes up to 40 seconds to notice, and what is drawn in that time counts as sent. When
+    the person draws nothing more, and is made a viewer or loses the access before the window is back, no copy is made of
+    it and nothing says so.
+  - Two open windows of one browser can put the same unsent edits in a tab each, when the one without them hears of the
+    change first.
+  - When the server can't say whether the access ended, the window only shows what it has, and doesn't ask again. Nothing
+    says why. Rejoin asks. It isn't offered while the window has something unsent, and closing the window asks about
+    that.
+  - What someone drew in the room without a connection, and then went to an unsaved tab, stays in this device's copy of
+    the room as well. The window of someone who may still view goes on showing it, though nobody else sees it, and it
+    reaches the design if they may edit it again.
+  - When a file was saved without a connection and its edits reached the room later, this device doesn't always record
+    that. Someone made a viewer after that can get a tab with changes that did reach the design, once.
+  - While the database can't be asked, someone whose access changed is sent back to ask for a new ticket, and someone
+    whose ticket is only renewed stays until the one they have runs out.
+  - A server without a relay (`relayURL` not set) has rooms between the browsers, and their key can't be taken back from
+    someone who had it. There, taking access back still moves the design to another room, as upstream does.
+- **The setting:** none; this is a fix. If upstream fixes it, take theirs and drop this change.
+- **The files:**
+  - the relay: `access.ts` and `schema.ts` (new), `hub.ts`, `options.ts`, `documents.ts`, `authorize.ts`,
+    `connection.ts` and `resume.ts` in `packages/cloud/src/server/collaboration/relay/`, and the ticket in
+    `collaboration/service.ts`;
+  - who tells it: `sharing/access.ts`, `sharing/service.ts`, `sharing/grants/service.ts`,
+    `sharing/invitations/service.ts` (an invitation to view that takes the place of an access to edit), `service.ts` and
+    `access.ts` (new: what a link opens now) in `sharing/capabilities/`, `workspaces/members.ts`,
+    `documents/access.ts` (`DocumentAccessChange`) and `db/users.ts` in `packages/cloud/src/server/`,
+    `packages/cloud/src/admin/documents/service.ts`, and the wiring in `server/app/services.ts`,
+    `server/app/routes.ts`, `runtime/node/server.ts` and `runtime/cloudflare/`;
+  - the window: `packages/cloud/src/client/rooms/relay.ts`, `live.ts`, `approach.ts`, `saver.ts` and `newer-version.ts`
+    in `src/app/cloud/rooms/`, `relay.ts` there (new: `followRelay` as it stood in `live.ts`), `sharing/link.ts` and
+    `documents/unsaved-copy.ts` beside it, `shown.ts` and `local-store/types.ts` in `src/app/storage/`, `write.ts`,
+    `save/actions.ts` and `source/actions.ts` in `src/app/document/io/`, and three texts in every language
+    (`cloud/editor`);
+  - upstream's own page on it, `packages/docs/development/cloud.md`.
+- **The tests:** `access.test.ts` (new) and a case in `newer-version.test.ts` in `tests/integration/collab/cloud/`; an
+  `access.test.ts` (new) each in `server/collaboration/relay/`, `integration/server/collaboration/` and
+  `integration/server/sharing/` of `packages/cloud/tests/`; `client/rooms/turned-away.test.ts` (new) and a case in
+  `integration/admin/documents/service.test.ts` there; and the helpers `relay.ts` there and `design-server.ts`,
+  `relay-server.ts` and `cloud.ts` in `tests/helpers/collab/`, where `savedLayerNames` came from `opening.test.ts`.
 
 ## What still reaches outside
 

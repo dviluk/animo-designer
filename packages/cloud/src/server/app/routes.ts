@@ -28,7 +28,7 @@ import { Hono } from 'hono'
 
 import type { createRequestChecks, createRequestResolvers } from './checks'
 import type { createAppRateLimiters } from './limiters'
-import type { CloudAppServices, CloudServices } from './services'
+import { accessListener, type CloudAppServices, type CloudServices } from './services'
 
 /** The routers the app mounts, each over the services, checks, and limiters it needs. */
 export function createAppRouters(
@@ -60,6 +60,7 @@ export function createAppRouters(
       operations: createAdminOperationsService(database, config),
       documents: createAdminDocumentService(database, {
         closeRooms: services.onDocumentTakenDown,
+        onAccessChanged: accessListener(services),
         purgeGraceMs: config.documentPurgeGraceMs,
         communityWorkspaceId: config.community?.workspaceId ?? null,
         objects: services.objects,

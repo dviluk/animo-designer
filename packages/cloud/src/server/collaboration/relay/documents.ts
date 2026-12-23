@@ -1,20 +1,26 @@
-import type { CloudDatabase } from '#cloud/server/db'
+import { anyBanned, type CloudDatabase } from '#cloud/server/db'
+import { resolveDocumentAccess } from '#cloud/server/documents/access'
 import { CLOUD_FEATURE_KEYS } from '#cloud/server/policy/keys'
 import type { CloudPolicy } from '#cloud/server/policy/policy'
 import { workspacePolicyContext } from '#cloud/server/policy/workspace'
+import { createShareAccess } from '#cloud/server/sharing/capabilities/access'
 import type { Kysely } from 'kysely'
 
 import type { CollaborationRelayOptions } from './options'
 
 /**
  * The relay's lookups of a document: its participant limit under `policy`, none while it is taken
- * down, and its epoch.
+ * down, its epoch, and what someone may do in it, by the rules their next ticket is issued by.
  */
 export function relayDocumentLookups(
   database: Kysely<CloudDatabase>,
   policy: CloudPolicy,
   deploymentMode: 'official' | 'self-hosted'
-): Pick<CollaborationRelayOptions, 'maximumParticipants' | 'currentRoomEpoch'> {
+): Pick<
+  CollaborationRelayOptions,
+  'maximumParticipants' | 'currentRoomEpoch' | 'currentPermission'
+> {
+  const links = createShareAccess(database, { policy, deploymentMode })
   return {
     async maximumParticipants(documentId) {
       // A taken-down document's room takes nobody, even with a ticket issued before.
@@ -37,6 +43,13 @@ export function relayDocumentLookups(
         .where('id', '=', documentId)
         .executeTakeFirst()
       return document?.collaborationEpoch ?? null
+    },
+    async currentPermission({ documentId, principal, share }) {
+      const userId = principal.kind === 'user' ? principal.userId : null
+      if (userId !== null && (await anyBanned(database, [userId]))) return null
+      if (share) return links.sharePermission(share, userId === null)
+      if (userId === null) return null
+      return (await resolveDocumentAccess(database, userId, documentId))?.permission ?? null
     }
   }
 }

@@ -11,6 +11,7 @@ import { storageLocationOf } from '@/app/integrations/storage/location'
 import { storageCoverDrawer } from '@/app/integrations/storage/providers'
 import type { StorageCoverDrawer, StorageDocumentBinding } from '@/app/integrations/storage/types'
 import { NewerLocalCopyError } from '@/app/storage/local-store'
+import type { LocalEditsPlace } from '@/app/storage/local-store/types'
 import { rememberSaved, shownDocument } from '@/app/storage/shown'
 import { persistStorageCanvasLocally } from '@/app/storage/sync/persist'
 import { isTauri } from '@/app/tauri/env'
@@ -43,6 +44,7 @@ interface WriteTarget {
   fileName: string
   filePath: string | null
   fileHandle: FileSystemFileHandle | null
+  editsAtSave: LocalEditsPlace | undefined
 }
 
 /** How many bytes one raw `write_file` call carries; smaller archive chunks are gathered. */
@@ -132,7 +134,7 @@ export function createDocumentWriter({
   async function writeNow(
     stream: ReadableStream<Uint8Array>,
     version: number,
-    { graph, storage, keeper, fileName, filePath, fileHandle }: WriteTarget
+    { graph, storage, keeper, fileName, filePath, fileHandle, editsAtSave }: WriteTarget
   ): Promise<boolean> {
     try {
       if (storage) {
@@ -140,7 +142,7 @@ export function createDocumentWriter({
         const draw = storageCoverDrawer(storage.providerId)
         const coverBytes = draw ? (buildCover?.(draw) ?? null) : null
         const shown = shownDocument(graph, storage.documentId)
-        const editsIn = shown?.room?.editsIn()
+        const editsIn = shown?.room?.editsIn() ?? editsAtSave
         const { revision } = await persistStorageCanvasLocally({
           ...storageLocationOf(storage),
           canvasId: storage.documentId,
@@ -197,15 +199,21 @@ export function createDocumentWriter({
   /**
    * Writes the `.fig` as `stream` produces it: the archive is never held whole, and a failure
    * partway leaves the previous file in place. A write the document has no target for cancels it.
+   * `editsAtSave` says where the edits in it were as the save began, before it was built.
    */
-  return function writeFile(stream: ReadableStream<Uint8Array>, version: number): Promise<boolean> {
+  return function writeFile(
+    stream: ReadableStream<Uint8Array>,
+    version: number,
+    editsAtSave?: LocalEditsPlace
+  ): Promise<boolean> {
     const target: WriteTarget = {
       graph: getGraph(),
       storage: getStorageBinding(),
       keeper: getDocumentKeeper(),
       fileName: getDownloadName() ?? `${state.documentName || 'Untitled'}.fig`,
       filePath: getFilePath(),
-      fileHandle: getFileHandle()
+      fileHandle: getFileHandle(),
+      editsAtSave
     }
     return writes.run(() => writeNow(stream, version, target))
   }

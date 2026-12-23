@@ -6,43 +6,24 @@ import type {
   UpdateDocumentShareInput
 } from '#cloud/contract'
 import type { CloudActor } from '#cloud/server/auth'
-import { isBannedNow, type CloudDatabase } from '#cloud/server/db'
+import type { CloudDatabase } from '#cloud/server/db'
 import { DocumentNotFoundError } from '#cloud/server/documents/errors'
-import { CLOUD_FEATURE_KEYS } from '#cloud/server/policy/keys'
-import type { CloudPolicy } from '#cloud/server/policy/policy'
-import { workspacePolicyContext } from '#cloud/server/policy/workspace'
 import type { Kysely, UpdateObject } from 'kysely'
-import * as v from 'valibot'
 
 import { randomHex } from '@open-pencil/std/random'
 
-import { advanceCollaborationEpoch, requireSharingAccess } from '../access'
+import {
+  advanceCollaborationEpoch,
+  requireSharingAccess,
+  type AccessChangeOptions
+} from '../access'
 import { shareContract } from '../contracts'
 import { capabilityHashMatches, hashCapability } from '../crypto'
 import { DocumentShareInvalidError, DocumentShareSignInRequiredError } from '../errors'
 import { createSharingPolicy } from '../policy'
+import { createShareAccess, type ShareAccessOptions } from './access'
 
 const SHARE_SECRET_BYTES = 24
-
-/** An account ID as the user table keys it; other IDs in `createdBy` name no account. */
-const accountIdSchema = v.pipe(v.string(), v.uuid())
-
-/**
- * Whether any of these people is banned, for a ban that has not run out. A link stops working
- * while whoever made it, or made its document, is banned, so what a banned person put up is no
- * longer public. The IDs are matched as the user table keys them, so the lookup uses its index.
- */
-async function anyBanned(database: Kysely<CloudDatabase>, userIds: string[]): Promise<boolean> {
-  const accounts = userIds.filter((id) => v.is(accountIdSchema, id))
-  if (accounts.length === 0) return false
-  const banned = await database
-    .selectFrom('user')
-    .select('id')
-    .where('id', 'in', accounts)
-    .where(isBannedNow)
-    .executeTakeFirst()
-  return banned !== undefined
-}
 
 export type DocumentShareCapability = {
   share: DocumentShare
@@ -64,43 +45,15 @@ export type ResolvedDocumentShare = {
   roomEpoch: number
 }
 
-export type CapabilityServiceOptions = {
-  policy?: CloudPolicy
-  deploymentMode?: 'official' | 'self-hosted'
-}
+export type CapabilityServiceOptions = AccessChangeOptions & ShareAccessOptions
 
 export function createCapabilityService(
   database: Kysely<CloudDatabase>,
   options: CapabilityServiceOptions
 ) {
   const sharingPolicy = createSharingPolicy(database, options)
-
-  /**
-   * What a guest may do through a link: edit only where guests may edit, otherwise view where
-   * guests may view, so an edit link still shows the document to someone not signed in. `null`
-   * means the guest signs in first. Without a policy, guests get the link's own permission.
-   */
-  async function guestPermission(
-    documentId: string,
-    linkPermission: DocumentPermission
-  ): Promise<DocumentPermission | null> {
-    const policy = options.policy
-    if (!policy) return linkPermission
-    // A workspace takes its owner's plan.
-    const context = await workspacePolicyContext(
-      database,
-      { documentId },
-      { deploymentMode: options.deploymentMode ?? 'self-hosted' }
-    )
-    if (!context) return null
-    if (
-      linkPermission === 'edit' &&
-      (await policy.boolean(CLOUD_FEATURE_KEYS.guestEdit, false, context))
-    ) {
-      return 'edit'
-    }
-    return (await policy.boolean(CLOUD_FEATURE_KEYS.guestView, false, context)) ? 'view' : null
-  }
+  const { onAccessChanged } = options
+  const { liveShare, guestPermission } = createShareAccess(database, options)
 
   async function updateActiveShare(
     userId: string,
@@ -193,6 +146,7 @@ export function createCapabilityService(
         changes.expiresAt = input.expiresAt ? new Date(input.expiresAt) : null
       }
       const row = await updateActiveShare(userId, documentId, shareId, changes)
+      onAccessChanged?.({ documentIds: [documentId], of: { shareId } })
       return shareContract(row)
     },
 
@@ -225,6 +179,8 @@ export function createCapabilityService(
         if (!updated) throw new DocumentNotFoundError()
         return updated
       })
+      // Whoever has the old secret leaves the document's live room with it.
+      onAccessChanged?.({ documentIds: [documentId], of: { shareId } })
       return { share: shareContract(row), secret, path: `/share/${shareId}#${secret}` }
     },
 
@@ -239,8 +195,9 @@ export function createCapabilityService(
           .where('revokedAt', 'is', null)
           .executeTakeFirst()
         if (Number(result.numUpdatedRows) === 0) throw new DocumentNotFoundError()
-        await advanceCollaborationEpoch(transaction, documentId)
+        if (!onAccessChanged) await advanceCollaborationEpoch(transaction, documentId)
       })
+      onAccessChanged?.({ documentIds: [documentId], of: { shareId } })
     },
 
     async resolveShare(
@@ -248,31 +205,8 @@ export function createCapabilityService(
       input: ResolveDocumentShareInput,
       actor?: CloudActor
     ): Promise<ResolvedDocumentShare> {
-      const row = await database
-        .selectFrom('documentShare')
-        .innerJoin('document', 'document.id', 'documentShare.documentId')
-        .select([
-          'documentShare.id',
-          'documentShare.documentId',
-          'documentShare.permission',
-          'documentShare.secretHash',
-          'documentShare.roomEpoch',
-          'documentShare.expiresAt',
-          'documentShare.createdBy as linkMaker',
-          'document.createdBy as documentMaker'
-        ])
-        .where('documentShare.id', '=', shareId)
-        .where('documentShare.revokedAt', 'is', null)
-        .where('document.deletedAt', 'is', null)
-        // A document an administrator took down opens for nobody.
-        .where('document.disabledAt', 'is', null)
-        .executeTakeFirst()
-      if (
-        !row ||
-        !capabilityHashMatches(row.secretHash, input.secret) ||
-        (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now()) ||
-        (await anyBanned(database, [row.linkMaker, row.documentMaker]))
-      ) {
+      const row = await liveShare(shareId)
+      if (!row || !capabilityHashMatches(row.secretHash, input.secret)) {
         throw new DocumentShareInvalidError()
       }
       const permission = actor

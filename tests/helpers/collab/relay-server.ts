@@ -11,13 +11,17 @@ import {
 
 const AUTH_SECRET = 'relay-integration-secret-at-least-32-characters'
 
-/** A Cloud relay on a loopback port, keeping room state in memory; `close` stops it. */
-export async function startTestRelay() {
-  /** Each room's snapshot and the updates logged after it, by document and epoch. */
-  const rooms = new Map<
-    string,
-    { snapshot: Uint8Array | null; updates: Uint8Array[]; sequence: number }
-  >()
+/** Each room's snapshot and the updates logged after it, by document and epoch. */
+export type SavedRooms = Map<
+  string,
+  { snapshot: Uint8Array | null; updates: Uint8Array[]; sequence: number }
+>
+
+/**
+ * A Cloud relay on a loopback port, keeping room state in memory; `close` stops it. With the
+ * `rooms` another one saved, it is that relay started again.
+ */
+export async function startTestRelay(rooms: SavedRooms = new Map()) {
   const saved = (room: { documentId: string; roomEpoch: number }) => {
     const key = `${room.documentId}:${room.roomEpoch}`
     const entry = rooms.get(key) ?? { snapshot: null, updates: [], sequence: 0 }
@@ -40,9 +44,15 @@ export async function startTestRelay() {
       entry.updates = []
     }
   }
+  /** What people may do now, by account or link, where it isn't what their ticket says. */
+  const access = new Map<string, DocumentPermission | null>()
   const relay = createCollaborationRelay({
     authSecret: AUTH_SECRET,
     store,
+    currentPermission: async ({ principal, permission, share }) => {
+      const now = access.get(share?.id ?? (principal.kind === 'user' ? principal.userId : ''))
+      return now === undefined ? permission : now
+    },
     maximumMessageBytes: 1_048_576,
     maximumConnectionsPerRoom: 10,
     persistDelayMs: 0,
@@ -56,23 +66,27 @@ export async function startTestRelay() {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Expected a TCP address')
   const url = `ws://127.0.0.1:${address.port}${RELAY_PATH}`
-  /** Someone's tickets for a document's room, as `join` describes them, each one fresh. */
+  /**
+   * Someone's tickets for a document's room, as `join` describes them, each one fresh: a new
+   * person's, unless `id` names their account, who came by the link `shareId` when it is given.
+   */
   function tickets(
     documentId: string,
     name: string,
     permission: DocumentPermission,
     kind: 'guest' | 'user' = 'guest',
-    roomEpoch = 0
+    roomEpoch = 0,
+    { id = crypto.randomUUID(), shareId }: { id?: string; shareId?: string } = {}
   ) {
     const principal =
       kind === 'user'
         ? {
             kind,
-            userId: crypto.randomUUID(),
+            userId: id,
             name,
             email: `${name.toLowerCase().replaceAll(' ', '.')}@example.com`
           }
-        : { kind, guestId: crypto.randomUUID(), name }
+        : { kind, guestId: id, name }
     return () =>
       signCollaborationTicket({
         authSecret: AUTH_SECRET,
@@ -80,6 +94,7 @@ export async function startTestRelay() {
         principal,
         permission,
         roomEpoch,
+        share: shareId === undefined ? undefined : { id: shareId, secretHash: 'hash' },
         relayURL: url
       })
   }
@@ -95,6 +110,18 @@ export async function startTestRelay() {
       relay.announceComments(documentId, threadId),
     /** Ends a document's rooms as a restore does. */
     startOver: (documentId: string) => relay.startOver(documentId),
+    /**
+     * Changes what a person, or whoever came by a link, may do in a document, null for nothing,
+     * and tells its rooms so.
+     */
+    changeAccess(
+      documentId: string,
+      of: { userId: string } | { shareId: string },
+      permission: DocumentPermission | null
+    ) {
+      access.set('userId' in of ? of.userId : of.shareId, permission)
+      return relay.accessChanged({ documentIds: [documentId], of })
+    },
     /**
      * Joins a document's room with the given permission, as a guest or a signed-in user, at
      * `roomEpoch`: a restore moves the document to the next epoch's room.

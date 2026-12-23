@@ -1,6 +1,8 @@
 import { collaborationPrincipalSchema } from '#cloud/contract'
 import * as v from 'valibot'
 
+import { ticketShareSchema } from './schema'
+
 const peerStateSchema = v.object({
   peerId: v.pipe(v.string(), v.uuid()),
   authorization: v.object({
@@ -9,7 +11,8 @@ const peerStateSchema = v.object({
     roomEpoch: v.pipe(v.number(), v.integer(), v.minValue(0)),
     permission: v.picklist(['view', 'edit']),
     principal: collaborationPrincipalSchema,
-    expiresAt: v.number()
+    expiresAt: v.number(),
+    share: v.optional(ticketShareSchema)
   }),
   presenceClients: v.array(v.pipe(v.number(), v.integer())),
   /** Absent from what a relay kept before editors ran tools for apps. */

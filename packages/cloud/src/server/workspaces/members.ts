@@ -11,6 +11,7 @@ import type {
 import type { CloudActor } from '#cloud/server/auth'
 import { workspaceRoleCan, type AccessRequest } from '#cloud/server/auth/access-control'
 import { userIdText, type CloudDatabase } from '#cloud/server/db'
+import { workspaceDocumentIds, type DocumentAccessChange } from '#cloud/server/documents/access'
 import type { TransactionalEmailService } from '#cloud/server/email/types'
 import {
   INVITATION_LIFETIME_MS,
@@ -91,6 +92,8 @@ export type WorkspaceMemberServiceOptions = {
    * across the workspaces an account owns, which billing may charge for.
    */
   onSeatsChanged?: (accountIds: readonly string[]) => void
+  /** Told, after a change commits, whose access to the workspace's documents it changed. */
+  onAccessChanged?: (change: DocumentAccessChange) => void
 }
 
 function invitationContract(row: {
@@ -204,6 +207,11 @@ export function createWorkspaceMemberService(
   function seatsChanged(owners: readonly (string | null)[]): void {
     const accountIds = uniq(compact(owners))
     if (accountIds.length > 0) options.onSeatsChanged?.(accountIds)
+  }
+
+  /** Tells the relay whose access to `documentIds`, read inside the change's transaction, changed. */
+  function accessChanged(documentIds: readonly string[], userId: string): void {
+    if (documentIds.length > 0) options.onAccessChanged?.({ documentIds, of: { userId } })
   }
 
   async function membership(userId: string, workspaceId: string): Promise<WorkspaceSummary> {
@@ -414,7 +422,7 @@ export function createWorkspaceMemberService(
       role: WorkspaceRole
     ): Promise<void> {
       await requireAccess(userId, workspaceId, { workspace: ['manage-members'] })
-      const owners = await database.transaction().execute(async (transaction) => {
+      const { owners, documentIds } = await database.transaction().execute(async (transaction) => {
         const member = await lockedMember(transaction, workspaceId, memberId)
         const before = await ownerIn(transaction, workspaceId)
         if (member.role === 'admin' && role !== 'admin') {
@@ -427,9 +435,13 @@ export function createWorkspaceMemberService(
           .where('userId', '=', memberId)
           .execute()
         if (role !== 'admin') await handOverOwnership(transaction, workspaceId, memberId)
-        return [before, await ownerIn(transaction, workspaceId)]
+        return {
+          owners: [before, await ownerIn(transaction, workspaceId)],
+          documentIds: await workspaceDocumentIds(transaction, workspaceId)
+        }
       })
       seatsChanged(owners)
+      accessChanged(documentIds, memberId)
     },
 
     /** Deletes an empty workspace, with its members and invitations. */
@@ -465,7 +477,7 @@ export function createWorkspaceMemberService(
     async remove(userId: string, workspaceId: string, memberId: string): Promise<void> {
       if (memberId === userId) await membership(userId, workspaceId)
       else await requireAccess(userId, workspaceId, { workspace: ['manage-members'] })
-      const owners = await database.transaction().execute(async (transaction) => {
+      const { owners, documentIds } = await database.transaction().execute(async (transaction) => {
         const member = await lockedMember(transaction, workspaceId, memberId)
         const before = await ownerIn(transaction, workspaceId)
         if (member.role === 'admin' && (await adminCount(transaction, workspaceId)) <= 1) {
@@ -477,9 +489,13 @@ export function createWorkspaceMemberService(
           .where('userId', '=', memberId)
           .execute()
         await handOverOwnership(transaction, workspaceId, memberId)
-        return [before, await ownerIn(transaction, workspaceId)]
+        return {
+          owners: [before, await ownerIn(transaction, workspaceId)],
+          documentIds: await workspaceDocumentIds(transaction, workspaceId)
+        }
       })
       seatsChanged(owners)
+      accessChanged(documentIds, memberId)
     },
 
     /** What a workspace invitation link offers, or null when the id is not one. */

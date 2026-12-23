@@ -23,6 +23,8 @@ export interface UnsavedChanges {
   /** The document with the changes in it. */
   bytes: Uint8Array
   changedAt: Date
+  /** What whoever made them may still do with the document, where that is why they aren't in it. */
+  access?: 'ended' | 'view'
 }
 
 const messages = () => messageStores['cloud/editor'].get()
@@ -71,14 +73,22 @@ function sayWhereCopyIs(binding: StorageDocumentBinding, documentId: string, nam
   }
 }
 
+/** Says that changes to the document `name` are in the tab `copy`, and why. */
+function whyInTab(name: string, copy: string, access: UnsavedChanges['access']): string {
+  if (access === 'ended') return messages().accessEndedCopyInTab({ name, copy })
+  if (access === 'view') return messages().viewOnlyCopyInTab({ name, copy })
+  return messages().unsavedCopyInTab({ name: copy })
+}
+
 /**
  * Keeps changes to a document that moved on to a newer version in a new document beside it, and
- * says so. Someone who may not add one there, such as a guest from a link, gets them in an unsaved
- * tab. `binding` is where the document is stored, null for one opened from a link.
+ * says so. Someone who may not add one there, such as a guest from a link, or whoever may no longer
+ * open or edit the document, gets them in an unsaved tab. `binding` is where the document is
+ * stored, null for one opened from a link.
  */
 export async function keepUnsavedCopy(
   binding: StorageDocumentBinding | null,
-  { name, bytes, changedAt }: UnsavedChanges
+  { name, bytes, changedAt, access }: UnsavedChanges
 ): Promise<void> {
   const wanted = unsavedCopyName(name, changedAt, messages().unsavedCopyName)
   if (binding && mayAddBeside(binding)) {
@@ -90,7 +100,7 @@ export async function keepUnsavedCopy(
   }
   const store = await openUnsavedDocument(wanted, bytes)
   toast.warning(
-    messages().unsavedCopyInTab({ name: wanted }),
+    whyInTab(name, wanted, access),
     {
       label: messages().unsavedCopyOpen,
       run(shown) {

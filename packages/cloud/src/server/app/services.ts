@@ -12,7 +12,7 @@ import { createCommentService } from '#cloud/server/comments'
 import { createCommunityService } from '#cloud/server/community'
 import { CloudConfigError, type CloudServerConfig } from '#cloud/server/config'
 import type { CloudDatabase } from '#cloud/server/db'
-import { createDocumentService } from '#cloud/server/documents'
+import { createDocumentService, type DocumentAccessChange } from '#cloud/server/documents'
 import { createDocumentToolService, type CallDocumentTool } from '#cloud/server/documents/tools'
 import { createDocumentVersionService } from '#cloud/server/documents/versions'
 import type { TransactionalEmailService } from '#cloud/server/email'
@@ -69,6 +69,11 @@ export type CloudServices = {
   onDocumentRestored?: (documentId: string) => void
   /** Ends a taken-down document's live rooms, saving them for when it is restored. */
   onDocumentTakenDown?: (documentId: string) => void
+  /**
+   * Tells this runtime's relay whose access to documents changed, once it is stored, so whoever lost
+   * it leaves the live rooms at once and everyone else goes on.
+   */
+  onDocumentAccessChanged?: (change: DocumentAccessChange) => void
   /** Tells a document's live rooms its version history changed, on the relay this runtime runs. */
   onDocumentVersionsChanged?: (documentId: string) => void
   /** Tells a document's live rooms one of its comment threads changed, on this runtime's relay. */
@@ -95,6 +100,10 @@ export type CloudServices = {
   /** The request ID this runtime trusts from what stands in front of it, such as `cf-ray`. */
   forwardedRequestId?: ForwardedRequestId
 }
+
+/** What hears of changed access: the relay, or nothing where rooms are peer-to-peer. */
+export const accessListener = ({ relayURL, onDocumentAccessChanged }: CloudServices) =>
+  relayURL === undefined ? undefined : onDocumentAccessChanged
 
 /** The domain services the app's routes are built from, over the runtime's injected services. */
 export function createAppServices(services: CloudServices) {
@@ -127,7 +136,8 @@ export function createAppServices(services: CloudServices) {
   const workspaceMembers = createWorkspaceMemberService(database, {
     email: services.transactionalEmail,
     publicURL: config.publicURL,
-    onSeatsChanged
+    onSeatsChanged,
+    onAccessChanged: accessListener(services)
   })
   const enrollment =
     services.enrollment ??
@@ -175,6 +185,7 @@ export function createAppServices(services: CloudServices) {
     publicURL: config.publicURL,
     policy,
     deploymentMode: config.deployment,
+    onAccessChanged: accessListener(services),
     workspaceInvitations: workspaceMembers
   })
   const collaboration = createCollaborationTicketService({

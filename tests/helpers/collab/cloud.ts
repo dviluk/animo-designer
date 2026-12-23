@@ -1,3 +1,5 @@
+import * as Y from 'yjs'
+
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { initCodec } from '@open-pencil/kiwi/fig/codec'
 import { SceneGraph } from '@open-pencil/scene-graph'
@@ -6,7 +8,7 @@ import { openCloudDocumentRoom } from '@/app/cloud/rooms/live'
 import type { CollabRoomTransport, JoinCollabRoom } from '@/app/collab/transport'
 import { createEditorStore, type EditorStore } from '@/app/editor/session'
 
-import { startTestRelay } from '#tests/helpers/collab/relay-server'
+import { startTestRelay, type SavedRooms } from '#tests/helpers/collab/relay-server'
 
 export type Relay = Awaited<ReturnType<typeof startTestRelay>>
 
@@ -38,11 +40,21 @@ export async function until(condition: () => boolean): Promise<void> {
   }
 }
 
-/** A Cloud relay that stops once the test ends. */
-export async function startRelay() {
-  const relay = await startTestRelay()
+/** A Cloud relay that stops once the test ends, holding the `rooms` an earlier one saved. */
+export async function startRelay(rooms?: SavedRooms) {
+  const relay = await startTestRelay(rooms)
   cleanups.push(() => relay.close())
   return relay
+}
+
+/** The names of the layers the relay saved for a document's first room. */
+export function savedLayerNames(relay: Relay, documentId: string): string[] {
+  const saved = relay.rooms.get(`${documentId}:0`)
+  if (!saved) return []
+  const doc = new Y.Doc()
+  if (saved.snapshot) Y.applyUpdate(doc, saved.snapshot)
+  for (const update of saved.updates) Y.applyUpdate(doc, update)
+  return [...doc.getMap<Y.Map<unknown>>('nodes').values()].map((node) => String(node.get('name')))
 }
 
 /** The room of a Cloud document at `epoch`, its first unless a restore moved it on. */

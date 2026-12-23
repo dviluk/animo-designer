@@ -160,6 +160,7 @@ async function startConfiguredServer(
     relayURL: config.relayURL ?? defaultRelayURL(config.publicURL),
     onDocumentRestored: (documentId) => relay.startOver(documentId),
     onDocumentTakenDown: (documentId) => relay.closeDocument(documentId),
+    onDocumentAccessChanged: (change) => void relay.accessChanged(change),
     onDocumentVersionsChanged: (documentId) => relay.announceVersions(documentId),
     onDocumentCommentsChanged: (documentId, threadId) =>
       relay.announceComments(documentId, threadId),

@@ -25,12 +25,16 @@ export interface ShownDocument {
   room: ShownRoom | null
   /** Whether the window left its last room with edits of its own that no stored revision held. */
   leftUnsaved: boolean
+  /** Whether any of those had not reached the room's relay, which keeps what reaches it. */
+  leftUnsent: boolean
 }
 
 /** What the room a window is in knows of the window's own edits. */
 export interface ShownRoom {
   /** Whether the window made edits no stored revision holds. */
   unsaved: () => boolean
+  /** Whether the window made edits since the room's relay last heard it. */
+  unsent: () => boolean
   /** Where the edits the window shows are besides it; undefined while the room has not answered. */
   editsIn: () => LocalEditsPlace | undefined
 }
@@ -41,6 +45,18 @@ const shown = new WeakMap<SceneGraph, ShownDocument>()
 export function shownDocument(graph: SceneGraph, documentId: string): ShownDocument | null {
   const known = shown.get(graph)
   return known?.documentId === documentId ? known : null
+}
+
+/**
+ * Where the edits `graph` shows are besides the window as a save of it to `binding` begins, for a
+ * window that leaves its room before the file is built: what that room had, its relay had.
+ */
+export function editsAtSave(
+  graph: SceneGraph,
+  binding: { documentId: string } | null
+): LocalEditsPlace | undefined {
+  const place = binding ? shownDocument(graph, binding.documentId)?.room?.editsIn() : undefined
+  return place === 'room' ? 'relay' : place
 }
 
 /** Records what is now known of `graph` as the stored document `documentId`, beside the rest. */
@@ -58,7 +74,8 @@ export function rememberShown(
       readUnsent: false,
       clients: new Set<string>(),
       room: null,
-      leftUnsaved: false
+      leftUnsaved: false,
+      leftUnsent: false
     },
     known
   )
@@ -69,6 +86,7 @@ export function rememberShown(
 /**
  * Records that this device's copy, at `revision`, now holds everything the window shows. Outside a
  * room that is where the window's edits are from now on, and the copy says whether they were sent.
+ * The room they were left out of still hasn't got them.
  */
 export function rememberSaved(graph: SceneGraph, documentId: string, revision: number): void {
   const { room } = rememberShown(graph, documentId, { local: revision })
@@ -92,5 +110,6 @@ export function leaveShownRoom(graph: SceneGraph): void {
   const known = shown.get(graph)
   if (!known?.room) return
   known.leftUnsaved = known.room.unsaved()
+  known.leftUnsent = known.room.unsent()
   known.room = null
 }

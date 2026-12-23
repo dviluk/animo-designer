@@ -36,6 +36,7 @@ import {
 } from '@/app/libraries/places/files'
 import { cacheRecentFileCover, drawHomeCardCover } from '@/app/recent-files'
 import { createCanvasId } from '@/app/storage/id'
+import { editsAtSave } from '@/app/storage/shown'
 import { isTauri } from '@/app/tauri/env'
 import { trackDocumentFormat } from '@/app/telemetry'
 
@@ -279,7 +280,8 @@ export function createDocumentSourceActions({
     hasWritableSource,
     saveCurrentDocument: async (version) => {
       await refuseFileChangedOnDisk()
-      await saveAndTrack(async () => writeFile(await buildFigStream(), version))
+      const editsIn = editsAtSave(editor.graph, getStorageBinding())
+      await saveAndTrack(async () => writeFile(await buildFigStream(), version, editsIn))
     },
     onFailed: (error) => void autosaveFailed.trigger(error)
   })

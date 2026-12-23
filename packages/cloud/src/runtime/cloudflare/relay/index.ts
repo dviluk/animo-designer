@@ -17,7 +17,8 @@ import {
   relayDocumentLookups,
   reportCloudError,
   type CollaborationRelay,
-  type CollaborationRelayOptions
+  type CollaborationRelayOptions,
+  type DocumentAccessChange
 } from '#cloud/server'
 import { DurableObject } from 'cloudflare:workers'
 import type { Context } from 'hono'
@@ -37,6 +38,8 @@ export interface CollaborationRelayRPC extends DurableObject<CloudflareCloudEnvi
   startOver(documentId: string): Promise<void>
   /** Ends a taken-down document's live rooms, saving them. */
   closeDocument(documentId: string): Promise<void>
+  /** Has whoever may no longer be in the document's live rooms leave them. */
+  accessChanged(documentId: string, of: DocumentAccessChange['of']): Promise<void>
   /** Tells the document's live rooms its version history changed. */
   announceVersions(documentId: string): Promise<void>
   /** Tells the document's live rooms one of its comment threads changed. */
@@ -265,6 +268,11 @@ export function createCloudflareRelayObject(
     async closeDocument(documentId: string) {
       if (!this.#sockets.active) return
       ;(await this.#sockets.open(documentId)).closeDocument(documentId)
+    }
+
+    async accessChanged(documentId: string, of: DocumentAccessChange['of']) {
+      if (!this.#sockets.active) return
+      await (await this.#sockets.open(documentId)).accessChanged({ documentIds: [documentId], of })
     }
 
     async announceVersions(documentId: string) {
