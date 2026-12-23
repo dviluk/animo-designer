@@ -1,6 +1,7 @@
 import {
   buildIndexMeta,
   buildWriteMeta,
+  refuseOlderBytes,
   sameLocalCanvasState,
   sortAndFilterMetas
 } from '@/app/storage/local-store/meta'
@@ -39,13 +40,13 @@ export function createMemoryLocalCanvasStore(): LocalCanvasStore {
     },
 
     async writeCanvas(input: LocalCanvasWriteInput) {
-      const existing = metas.get(input.id) ?? null
-      figs.set(
-        input.id,
+      const fig =
         input.figBytes instanceof Blob
           ? new Uint8Array(await input.figBytes.arrayBuffer())
           : new Uint8Array(input.figBytes)
-      )
+      const existing = metas.get(input.id) ?? null
+      refuseOlderBytes(input, existing)
+      figs.set(input.id, fig)
 
       let hasThumb = existing?.hasThumb ?? false
       if (input.thumbBytes != null) {

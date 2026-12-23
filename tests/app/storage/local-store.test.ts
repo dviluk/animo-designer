@@ -5,6 +5,7 @@ import { expectDefined } from '@open-pencil/test-support/assert'
 
 import {
   createMemoryLocalCanvasStore,
+  NewerLocalCopyError,
   resetLocalCanvasStoreForTests
 } from '@/app/storage/local-store'
 import { createIdbLocalCanvasStore } from '@/app/storage/local-store/idb'
@@ -132,5 +133,44 @@ describe.each([
     const third = await write(new Uint8Array([8]))
     await store.remove('covered')
     expect(await store.readCover('covered', third.revision)).toBeNull()
+  })
+})
+
+describe.each([
+  ['memory', createMemoryLocalCanvasStore],
+  ['IndexedDB', createIdbLocalCanvasStore]
+])('a window that saves over this device’s copy (%s)', (_, createStore) => {
+  /** This device's copy of a document in its room at epoch 1, and a window's save over it. */
+  async function copyInRoom() {
+    const store = createStore()
+    const id = crypto.randomUUID()
+    const place = { id, providerId: 'cloud', name: 'Design' } as const
+    const newer = new Uint8Array([2])
+    const { revision } = await store.writeCanvas({ ...place, roomEpoch: 1, figBytes: newer })
+    return {
+      revision,
+      save: (shown: { roomEpoch: number | null; local: number | null }) =>
+        store.writeCanvas({ ...place, shown, figBytes: new Uint8Array([1]) }),
+      bytes: async () => [...expectDefined(await store.readFig(id))],
+      meta: async () => expectDefined(await store.getMeta(id))
+    }
+  }
+
+  test('is refused when the copy moved on to a later room, and leaves it as it was', async () => {
+    const { revision, save, bytes, meta } = await copyInRoom()
+    await expect(save({ roomEpoch: 0, local: revision })).rejects.toBeInstanceOf(
+      NewerLocalCopyError
+    )
+    await expect(save({ roomEpoch: null, local: null })).rejects.toBeInstanceOf(NewerLocalCopyError)
+    expect(await bytes()).toEqual([2])
+    expect(await meta()).toMatchObject({ revision, roomEpoch: 1 })
+  })
+
+  test('saves in the copy’s room, and on the very copy it read', async () => {
+    const { revision, save, bytes, meta } = await copyInRoom()
+    const saved = await save({ roomEpoch: null, local: revision })
+    expect(await meta()).toMatchObject({ roomEpoch: 1 })
+    await save({ roomEpoch: 1, local: saved.revision })
+    expect(await bytes()).toEqual([1])
   })
 })

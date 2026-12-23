@@ -306,6 +306,29 @@ describe('Cloud version history', () => {
     }
   })
 
+  test('a download names the room its revision belongs to, and a restore moves it to the next', async () => {
+    const { runtime, api, documentId, save, history } = await testApp()
+    const downloaded = async () => {
+      const { document } = await api.documents.download({ params: { documentId } })
+      return { revision: document.revisionId, room: document.roomEpoch }
+    }
+    try {
+      const first = await save()
+      expect(await downloaded()).toEqual({ revision: first, room: 0 })
+      const second = await save()
+      expect(await downloaded()).toEqual({ revision: second, room: 0 })
+
+      const original = (await history()).versions.at(-1)
+      if (!original) throw new Error('No first version')
+      const restored = await api.versions.restore({
+        params: { documentId, versionId: original.id }
+      })
+      expect(await downloaded()).toEqual({ revision: restored.version.revisionId, room: 1 })
+    } finally {
+      await runtime.close()
+    }
+  })
+
   test('duplicates a version into a new document with a history of its own', async () => {
     const context = await testApp()
     try {

@@ -71,6 +71,48 @@ describe('collaboration tickets', () => {
     }
   })
 
+  test('names the newest revision the document has, and none before its first upload', async () => {
+    const { runtime, documentId, sharing, tickets } = await seed()
+    try {
+      const owner = { userId: 'owner', name: 'Owner', email: 'owner@example.com' }
+      expect((await tickets.issueUserTicket(owner, documentId)).revisionId).toBeNull()
+
+      const revisionId = crypto.randomUUID()
+      const storageObjectId = crypto.randomUUID()
+      await runtime.database
+        .insertInto('storageObject')
+        .values({
+          id: storageObjectId,
+          objectKey: `documents/${revisionId}`,
+          checksum: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          byteSize: 128,
+          contentType: 'application/octet-stream'
+        })
+        .execute()
+      await runtime.database
+        .insertInto('documentRevision')
+        .values({ id: revisionId, documentId, storageObjectId, createdBy: 'owner' })
+        .execute()
+      await runtime.database
+        .updateTable('document')
+        .set({ currentRevisionId: revisionId })
+        .where('id', '=', documentId)
+        .execute()
+      expect((await tickets.issueUserTicket(owner, documentId)).revisionId).toBe(revisionId)
+      const { share, secret } = await sharing.createShare('owner', documentId, {
+        permission: 'edit'
+      })
+      const guest = await tickets.issueShareTicket(share.id, {
+        secret,
+        guestName: 'Guest',
+        guestId: 'stable-guest-id-123'
+      })
+      expect(guest.revisionId).toBe(revisionId)
+    } finally {
+      await runtime.close()
+    }
+  })
+
   test('lets a token that may only read view the room, whatever its account may do', async () => {
     const context = await seed()
     try {

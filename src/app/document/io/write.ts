@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { lstat, remove, rename, writeFile as tauriWrite } from '@tauri-apps/plugin-fs'
 import * as v from 'valibot'
 
+import type { SceneGraph } from '@open-pencil/scene-graph'
 import { createMutex } from '@open-pencil/std/async'
 
 import { describeDiagnosticError, recordDocumentFailure } from '@/app/diagnostics'
@@ -9,6 +10,8 @@ import type { DocumentKeeper } from '@/app/document/io/types'
 import { storageLocationOf } from '@/app/integrations/storage/location'
 import { storageCoverDrawer } from '@/app/integrations/storage/providers'
 import type { StorageCoverDrawer, StorageDocumentBinding } from '@/app/integrations/storage/types'
+import { NewerLocalCopyError } from '@/app/storage/local-store'
+import { rememberSaved, shownDocument } from '@/app/storage/shown'
 import { persistStorageCanvasLocally } from '@/app/storage/sync/persist'
 import { isTauri } from '@/app/tauri/env'
 
@@ -16,6 +19,7 @@ type WriteDocumentState = { documentName: string }
 
 type DocumentWriterOptions = {
   state: WriteDocumentState
+  getGraph: () => SceneGraph
   getFilePath: () => string | null
   getFileHandle: () => FileSystemFileHandle | null
   getStorageBinding: () => StorageDocumentBinding | null
@@ -33,6 +37,7 @@ type DocumentWriterOptions = {
 
 /** Where a save goes, taken when it is asked for, so a later retarget does not redirect it. */
 interface WriteTarget {
+  graph: SceneGraph
   storage: StorageDocumentBinding | null
   keeper: DocumentKeeper | null
   fileName: string
@@ -98,6 +103,7 @@ async function saveTauriFile(path: string, stream: ReadableStream<Uint8Array>): 
 
 export function createDocumentWriter({
   state,
+  getGraph,
   getFilePath,
   getFileHandle,
   getStorageBinding,
@@ -126,20 +132,25 @@ export function createDocumentWriter({
   async function writeNow(
     stream: ReadableStream<Uint8Array>,
     version: number,
-    { storage, keeper, fileName, filePath, fileHandle }: WriteTarget
+    { graph, storage, keeper, fileName, filePath, fileHandle }: WriteTarget
   ): Promise<boolean> {
     try {
       if (storage) {
         // Drawn before the file is read out, from the same state the file holds.
         const draw = storageCoverDrawer(storage.providerId)
         const coverBytes = draw ? (buildCover?.(draw) ?? null) : null
-        await persistStorageCanvasLocally({
+        const shown = shownDocument(graph, storage.documentId)
+        const editsIn = shown?.room?.editsIn()
+        const { revision } = await persistStorageCanvasLocally({
           ...storageLocationOf(storage),
           canvasId: storage.documentId,
           name: state.documentName || 'Untitled',
           figBytes: await new Response(stream).blob(),
-          coverBytes
+          coverBytes,
+          shown: shown ?? undefined,
+          editsIn
         })
+        rememberSaved(graph, storage.documentId, revision)
         return await finishWrite(version)
       }
       if (keeper) {
@@ -167,6 +178,9 @@ export function createDocumentWriter({
       // A target that failed before reading the stream leaves its producer, such as the archive
       // worker's port, waiting; a stream already read or cancelled ignores this.
       await stream.cancel(error).catch(() => undefined)
+      // Another window moved this device's copy on to a newer version, which stays; the edits stay
+      // unsaved here until this window reads that version too, and then go to a copy of their own.
+      if (error instanceof NewerLocalCopyError) return false
       recordDocumentFailure({
         operation: 'save',
         format: 'fig',
@@ -186,6 +200,7 @@ export function createDocumentWriter({
    */
   return function writeFile(stream: ReadableStream<Uint8Array>, version: number): Promise<boolean> {
     const target: WriteTarget = {
+      graph: getGraph(),
       storage: getStorageBinding(),
       keeper: getDocumentKeeper(),
       fileName: getDownloadName() ?? `${state.documentName || 'Untitled'}.fig`,

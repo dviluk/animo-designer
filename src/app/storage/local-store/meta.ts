@@ -1,10 +1,11 @@
 import { compareCodeUnits } from '@open-pencil/std/strings'
 
-import type {
-  LocalCanvasIndexInput,
-  LocalCanvasMeta,
-  LocalCanvasState,
-  LocalCanvasWriteInput
+import {
+  NewerLocalCopyError,
+  type LocalCanvasIndexInput,
+  type LocalCanvasMeta,
+  type LocalCanvasState,
+  type LocalCanvasWriteInput
 } from '@/app/storage/local-store/types'
 
 /** Newest-first, tombstones hidden unless asked for. */
@@ -31,6 +32,23 @@ function writtenRevisions(
     remoteRevision: existing?.remoteRevision ?? null,
     conflictRevision: existing?.conflictRevision ?? null
   }
+}
+
+/**
+ * Throws when a window is about to save an older version over a newer one: the copy is of a later
+ * room of the document than the window was in. A window that was in none can tell only that the
+ * copy is no longer the one it read.
+ */
+export function refuseOlderBytes(
+  { shown }: LocalCanvasWriteInput,
+  existing: LocalCanvasMeta | null
+): void {
+  if (!shown || existing?.roomEpoch == null) return
+  const older =
+    shown.roomEpoch === null
+      ? existing.revision !== shown.local
+      : shown.roomEpoch < existing.roomEpoch
+  if (older) throw new NewerLocalCopyError()
 }
 
 type CanvasIdentity = Pick<
@@ -68,6 +86,12 @@ export function buildWriteMeta(
     hasThumb,
     figSize: input.figBytes instanceof Blob ? input.figBytes.size : input.figBytes.byteLength,
     lastOpenedAt: existing?.lastOpenedAt,
+    roomEpoch:
+      input.roomEpoch === undefined
+        ? (input.shown?.roomEpoch ?? existing?.roomEpoch ?? null)
+        : input.roomEpoch,
+    editsIn: input.editsIn,
+    copiedRevision: existing?.copiedRevision,
     ...writtenRevisions(input, existing)
   }
 }
@@ -88,7 +112,10 @@ export function buildIndexMeta(
     hasFig: input.hasFig ?? existing?.hasFig ?? false,
     hasThumb: input.hasThumb ?? existing?.hasThumb ?? false,
     remoteRevision: input.remoteRevision ?? existing?.remoteRevision ?? null,
-    conflictRevision: existing?.conflictRevision ?? null
+    conflictRevision: existing?.conflictRevision ?? null,
+    roomEpoch: existing?.roomEpoch ?? null,
+    editsIn: existing?.editsIn,
+    copiedRevision: existing?.copiedRevision
   }
 }
 

@@ -30,7 +30,8 @@ let pumping = false
 let wakeTimer: ReturnType<typeof setTimeout> | null = null
 let onlineBound = false
 
-function isOnline(): boolean {
+/** Whether this device has a network; without one the engine only waits. */
+export function isOnline(): boolean {
   // Runtimes without a network indicator, such as workers and tests, count as online.
   if (typeof navigator === 'undefined') return true
   const online: unknown = Reflect.get(navigator, 'onLine')

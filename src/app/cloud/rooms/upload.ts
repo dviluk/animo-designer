@@ -5,7 +5,7 @@ import type { CollabAction } from '@open-pencil/collab'
 import { DEADLINE_MS } from '@open-pencil/std/timing'
 
 import type { EditorStore } from '@/app/editor/session'
-import { followUpload, kickSyncEngine } from '@/app/storage/sync'
+import { followUpload, isOnline, kickSyncEngine } from '@/app/storage/sync'
 
 /** How long a tab waits for the room's saver to say the document is on its server. */
 export const ROOM_UPLOAD_TIMEOUT_MS = DEADLINE_MS.transfer
@@ -31,16 +31,19 @@ function encode(message: UploadMessage): Uint8Array {
 /**
  * Saves what the tab of `store` has not saved yet, as Save does, and follows the document onto
  * the server, an earlier save still on its way included. Whether the document there is now what
- * the tab shows.
+ * the tab shows. An upload that takes too long, or can't start without a network, goes on by
+ * itself later, and counts as one that didn't happen.
  */
 export async function uploadStoredDocument(store: EditorStore): Promise<boolean> {
   const documentId = store.getStorageBinding()?.documentId
   if (!documentId) return false
   if (store.hasUnsavedChanges()) {
-    await store.saveFigFile()
+    // A save this device refused left its copy as it was, so there is nothing to follow.
+    if (!(await store.saveFigFile())) return false
     await kickSyncEngine()
   }
-  return (await followUpload(documentId)) === 'uploaded'
+  const signal = AbortSignal.timeout(isOnline() ? ROOM_UPLOAD_TIMEOUT_MS : DEADLINE_MS.probe)
+  return (await followUpload(documentId, { signal })) === 'uploaded'
 }
 
 /**

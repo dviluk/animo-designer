@@ -1,4 +1,5 @@
 import { createStorageAdapter, storageLocationOf } from '@/app/integrations/storage'
+import type { StorageDocumentContent, StorageLocation } from '@/app/integrations/storage/types'
 import { createCanvasId } from '@/app/storage/id'
 import { getLocalCanvasStore } from '@/app/storage/local-store'
 import { kickSyncEngine } from '@/app/storage/sync/engine'
@@ -37,31 +38,48 @@ export async function dropCanvasUploads(canvasId: string): Promise<void> {
 
 /** Discards this device's edits and takes the provider's newer revision. */
 export async function takeStoredVersion(canvasId: string): Promise<void> {
-  await conflictedCanvas(canvasId)
-  await adoptStoredVersion(canvasId)
+  const { meta } = await conflictedCanvas(canvasId)
+  const location = storageLocationOf(meta)
+  const content = await createStorageAdapter(location).getDocument(canvasId)
+  await adoptStoredVersion(location, canvasId, { ...content, name: content.name ?? meta.name })
 }
 
 /**
- * Makes the provider's current revision this device's copy, dropping queued uploads, as after
- * the document was restored to a version elsewhere. Returns the bytes, which another tab of the
- * document may overwrite in the local copy at any moment.
+ * Makes `content`, just read from the provider, this device's copy, dropping queued uploads, as
+ * after the document was restored to a version elsewhere. Returns the copy's local revision.
  */
-export async function adoptStoredVersion(canvasId: string): Promise<Uint8Array> {
-  const meta = await getLocalCanvasStore().getMeta(canvasId)
-  if (!meta) throw new Error('This device has no copy of the document')
-  const location = storageLocationOf(meta)
-  const content = await createStorageAdapter(location).getDocument(canvasId)
+export async function adoptStoredVersion(
+  location: StorageLocation,
+  canvasId: string,
+  content: StorageDocumentContent & { name: string; roomEpoch?: number }
+): Promise<number> {
   await dropCanvasUploads(canvasId)
-  await seedStorageCanvasFromRemote({
-    ...location,
+  const revision = await seedStorageCanvasFromRemote({
+    ...storageLocationOf(location),
     canvasId,
-    name: meta.name,
+    name: content.name,
     updatedAt: new Date().toISOString(),
     figBytes: content.bytes,
-    remoteRevision: content.revision
+    remoteRevision: content.revision,
+    roomEpoch: content.roomEpoch
   })
-  emitStorageWorkspaceEvent({ ...location, documentId: canvasId, kind: 'changed' })
-  return content.bytes
+  emitStorageWorkspaceEvent({
+    ...storageLocationOf(location),
+    documentId: canvasId,
+    kind: 'changed'
+  })
+  return revision
+}
+
+/** Saves `figBytes` as a new document at `location`, uploaded from this device. Returns its ID. */
+export async function saveNewDocument(
+  location: StorageLocation,
+  name: string,
+  figBytes: Uint8Array
+): Promise<string> {
+  const canvasId = createCanvasId()
+  await persistStorageCanvasLocally({ ...storageLocationOf(location), canvasId, name, figBytes })
+  return canvasId
 }
 
 /**
@@ -72,13 +90,7 @@ export async function keepBothVersions(canvasId: string, copyName: string): Prom
   const { store, meta } = await conflictedCanvas(canvasId)
   const local = await store.readFig(canvasId)
   if (!local?.byteLength) throw new Error('This device no longer has its version of the document')
-  const copyId = createCanvasId()
-  await persistStorageCanvasLocally({
-    ...storageLocationOf(meta),
-    canvasId: copyId,
-    name: copyName,
-    figBytes: local
-  })
+  const copyId = await saveNewDocument(meta, copyName, local)
   await takeStoredVersion(canvasId)
   return copyId
 }

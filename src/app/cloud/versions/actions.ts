@@ -71,12 +71,22 @@ export async function editVersion(
   return target.client.updateDocumentVersion(target.documentId, version.id, input)
 }
 
+/** A restore that changed nothing, since the document's latest changes could not be saved first. */
+export class LatestChangesUnsavedError extends Error {
+  constructor() {
+    super('The latest changes could not be saved before restoring a version')
+    this.name = 'LatestChangesUnsavedError'
+  }
+}
+
 /**
  * Makes a version the document again, as Figma's Restore this version: the history closes and
- * the tab, with everyone else in the room, moves on to the restored document.
+ * the tab, with everyone else in the room, moves on to the restored document. The document as it
+ * is now is uploaded first, so the history keeps what the restore replaces.
  */
 export async function restoreVersion(store: EditorStore, version: DocumentVersion): Promise<void> {
   const { document, target } = targetOf(store)
+  if (!(await uploadCloudDocument(document))) throw new LatestChangesUnsavedError()
   await target.client.restoreDocumentVersion(target.documentId, version.id)
   closeVersionHistory(document)
   await restartCloudRoom(document)

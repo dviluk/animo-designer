@@ -392,7 +392,9 @@ test.each([
       Reflect.deleteProperty(globalThis, 'requestAnimationFrame')
       Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
     })
-    const { grace, asked, answer, newcomerSees } = await graceOpens()
+    const { grace, asked, letTicketsOut, answer, newcomerSees } = await graceOpens()
+    // The ticket says there is a newer version, which the tab shows before it joins the room.
+    letTicketsOut()
     const before = grace.graph
     const restarted = restartCloudRoom(grace)
     if (previewed) {
@@ -407,13 +409,13 @@ test.each([
     expect(await edited).not.toHaveProperty('error')
     slowDown()
 
-    expect(asked()).toBe(0)
+    expect(asked()).toBe(1)
 
     // Someone looks at the tab: its room opens, and takes what the agent did.
     await until(() => {
       for (const draw of frames.splice(0)) draw(0)
       grace.preparationController.acknowledgePresentation(grace.state)
-      return asked() > 0
+      return asked() > 1
     })
     await answer()
     await restarted
@@ -423,7 +425,8 @@ test.each([
 )
 
 test('a restore pauses edits from before it is fetched, and gives them back when that fails', async () => {
-  const { grace, card, server, renameCard } = await graceOpens()
+  const { grace, card, server, letTicketsOut, renameCard } = await graceOpens()
+  letTicketsOut()
   const asked = createDeferred<undefined>()
   const fetched = createDeferred<undefined>()
   server.download = async () => {

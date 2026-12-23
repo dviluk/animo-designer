@@ -17,7 +17,12 @@ import type { DocumentVersion } from '@open-pencil/cloud/contract'
 import { useMessages } from '@open-pencil/vue/i18n'
 
 import { canLinkToVersions, cloudVersionLinkURL } from '@/app/cloud/documents/link'
-import { duplicateVersion, editVersion, restoreVersion } from '@/app/cloud/versions/actions'
+import {
+  duplicateVersion,
+  editVersion,
+  LatestChangesUnsavedError,
+  restoreVersion
+} from '@/app/cloud/versions/actions'
 import {
   closeVersionHistory,
   openVersionDialog,
@@ -96,7 +101,8 @@ async function run(action: () => Promise<unknown>) {
     versionsChanged(document)
   } catch (error) {
     console.warn('[Cloud] Changing the version history failed:', error)
-    toast.error(t.value.versionChangeFailed)
+    const unsaved = error instanceof LatestChangesUnsavedError
+    toast.error(unsaved ? t.value.versionRestoreUnsaved : t.value.versionChangeFailed)
   }
 }
 

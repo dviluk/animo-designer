@@ -32,7 +32,20 @@ export type LocalCanvasMeta = LocalCanvasLocation & {
   remoteRevision?: string | null
   /** The newer provider revision found when an upload conflicted, kept until resolved. */
   conflictRevision?: string | null
+  /** The epoch of the document's room the local bytes belong to, once a window joined one with them. */
+  roomEpoch?: number | null
+  /** Where else the edits in the local bytes are; absent when nowhere else is known. */
+  editsIn?: LocalEditsPlace
+  /** The local revision last kept in a copy, which another window that read it needn't keep. */
+  copiedRevision?: number
 }
+
+/**
+ * Where the edits in a device's copy of a document are besides it: `room`, in the document's room,
+ * or in a copy made since; `room-copy`, only in this device's own copy of that room, which the room
+ * takes once a window is back in it, and which stays behind when the document moves to another.
+ */
+export type LocalEditsPlace = 'room' | 'room-copy'
 
 /** Index-only row for remote canvases not yet downloaded (no fig body). */
 export type LocalCanvasIndexInput = Omit<
@@ -62,6 +75,26 @@ export type LocalCanvasWriteInput = LocalCanvasLocation & {
   syncStatus?: LocalSyncStatus
   /** Replaces the base revision, as when the bytes come straight from the provider. */
   remoteRevision?: string | null
+  /** The epoch of the document's room the bytes belong to; without it the copy keeps the one it has. */
+  roomEpoch?: number | null
+  /**
+   * What the window that saves the bytes shows. When this device's copy is of a newer version, as
+   * once another window moved on to one, the write is refused with a `NewerLocalCopyError`.
+   */
+  shown?: { roomEpoch: number | null; local: number | null }
+  /** Where else the edits in the bytes are; absent when nowhere else is known. */
+  editsIn?: LocalEditsPlace
+}
+
+/**
+ * This device's copy already is of a newer version of the document than the one being written, as
+ * when another window moved on to a version it was restored to. The copy stays as it is.
+ */
+export class NewerLocalCopyError extends Error {
+  override readonly name = 'NewerLocalCopyError'
+  constructor() {
+    super('This device holds a newer version of the document')
+  }
 }
 
 /** The state a copy must still be in for a conditional removal to go ahead. */

@@ -13,6 +13,7 @@ import {
 import {
   buildIndexMeta,
   buildWriteMeta,
+  refuseOlderBytes,
   sameLocalCanvasState,
   sortAndFilterMetas
 } from '@/app/storage/local-store/meta'
@@ -112,6 +113,7 @@ export function createIdbLocalCanvasStore(): LocalCanvasStore {
       const thumbStore = transaction.objectStore('thumb')
       const metaStore = transaction.objectStore('meta')
       const existing = (await metaStore.get(input.id)) ?? null
+      refuseOlderBytes(input, existing)
 
       let hasThumb = existing?.hasThumb ?? false
       await figStore.put(fig, input.id)

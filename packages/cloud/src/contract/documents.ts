@@ -197,7 +197,9 @@ export const documentDownloadSchema = v.object({
   /** The images the stored file leaves out, which a client puts back under their names. */
   images: v.pipe(v.array(documentImageDownloadSchema), v.maxLength(CLOUD_MAX_DOCUMENT_IMAGES)),
   /** The checksum of the cover the revision's save drew; null for none, or from older servers. */
-  cover: v.optional(v.nullable(checksumSchema), null)
+  cover: v.optional(v.nullable(checksumSchema), null),
+  /** The epoch of the room the revision belongs to, as a ticket has it; absent from older servers. */
+  roomEpoch: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)))
 })
 export type DocumentDownload = v.InferOutput<typeof documentDownloadSchema>
 

@@ -115,6 +115,8 @@ export function createEditorStoreModules(
     saveFigFileToPath: documentIO.saveFigFileToPath,
     saveFigFileCopy: documentIO.saveFigFileCopy,
     saveFigFileToStorage: documentIO.saveFigFileToStorage,
+    /** The document's bytes as its next save writes them, for a copy saved elsewhere. */
+    buildFigBytes: documentIO.buildFigBytes,
     startWatchingCurrentFile: documentIO.startWatchingCurrentFile,
     reloadFromDisk: documentIO.reloadFromDisk,
     designCheck,

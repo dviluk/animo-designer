@@ -126,7 +126,12 @@ export function createCloudStorageAdapter(
         (input, init) => dependencies.objectFetch(input, init),
         { signal, onProgress }
       )
-      return { bytes, revision: download.revisionId }
+      return {
+        bytes,
+        revision: download.revisionId,
+        name: download.document.name,
+        roomEpoch: download.roomEpoch
+      }
     },
 
     async putDocument(id, bytes, metadata, onProgress, options) {

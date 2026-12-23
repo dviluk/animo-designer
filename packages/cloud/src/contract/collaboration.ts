@@ -44,6 +44,12 @@ export const collaborationTicketSchema = v.object({
    */
   readOnly: v.optional(v.picklist(['storage-limit'])),
   roomEpoch: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  /**
+   * The document's newest revision as the ticket was issued, null before its first save. A peer
+   * whose file is an older one reads the document again before it joins. Not part of the token, and
+   * absent from servers released before it.
+   */
+  revisionId: v.optional(v.nullable(v.pipe(v.string(), v.uuid()))),
   expiresAt: v.string(),
   serverEnforcedWrites: v.boolean(),
   /**

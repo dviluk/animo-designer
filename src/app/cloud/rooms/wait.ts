@@ -4,10 +4,11 @@ import { shallowRef } from 'vue'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { DEADLINE_MS, SECOND_MS } from '@open-pencil/std/timing'
 
-import { beginHoldingEdits, dropHeldEdits } from '@/app/collab/held-edits'
+import { beginHoldingEdits } from '@/app/collab/held-edits'
 import { pauseEdits } from '@/app/editor/edit-pause'
 import type { EditorStore } from '@/app/editor/session'
 import { getLocalCanvasStore } from '@/app/storage/local-store'
+import { onTabDocumentReplaced } from '@/app/tabs/open/show'
 
 /** Tabs whose room has kept them waiting for a while, for the status beside the name. */
 export const cloudRoomsAwaited = shallowRef<ReadonlySet<EditorStore>>(new Set())
@@ -65,20 +66,17 @@ function setAwaited(store: EditorStore, awaited: boolean) {
 /**
  * Pauses a tab's edits until its document's room says what it holds. An edit made on the file's
  * copy would have to be put on top of what others changed since, which can't always be done. What
- * is edited all the same, once the room has had its time, is held for the room. What was held so
- * far stays behind when the document was `restored` to a version.
+ * is edited all the same, once the room has had its time, is held for the room.
  */
 export function awaitRoom(
   store: EditorStore,
   {
     answerMs = ANSWER_MS,
-    greetedAnswerMs = GREETED_ANSWER_MS,
-    restored = false
-  }: { answerMs?: number; greetedAnswerMs?: number; restored?: boolean } = {}
+    greetedAnswerMs = GREETED_ANSWER_MS
+  }: { answerMs?: number; greetedAnswerMs?: number } = {}
 ): RoomWait {
   // First, so an edit the pause ends stays with the room or document it was made in.
   const resume = pauseEdits(store)
-  if (restored) dropHeldEdits(store)
   beginHoldingEdits(store)
   waited.set(store, store.graph)
   let clocked = false
@@ -111,7 +109,7 @@ export function awaitRoom(
   return {
     startClock() {
       if (clocked) return
-      // A restore replaces the document while the tab waits. Any other has its recording already,
+      // Reading a newer version replaces the document while the tab waits. Any other has its recording already,
       // which its room may have taken over: a second one would hold edits the room knows.
       if (!hasAwaitedRoom(store)) {
         beginHoldingEdits(store)
@@ -130,6 +128,33 @@ export function awaitRoom(
       waited.delete(store)
       end()
     }
+  }
+}
+
+/**
+ * Runs `read`, which has the tab show another version of its document, and returns the wait for
+ * that version's room in place of `earlier`, with the tab's edits paused throughout. The room's
+ * time counts from when the version is in: showing it waits for a canvas, and a tab nobody looks
+ * at may have none for long, while agents wait to edit. A read that fails ends the wait.
+ */
+export async function awaitRoomAfter(
+  store: EditorStore,
+  earlier: RoomWait | undefined,
+  read: () => Promise<void>
+): Promise<RoomWait> {
+  const wait = awaitRoom(store)
+  earlier?.end()
+  const { off } = onTabDocumentReplaced((replaced) => {
+    if (replaced === store) wait.startClock()
+  })
+  try {
+    await read()
+    return wait
+  } catch (error) {
+    wait.end()
+    throw error
+  } finally {
+    off()
   }
 }
 

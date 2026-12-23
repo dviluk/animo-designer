@@ -2,6 +2,7 @@ export {
   clearStorageLocalMirror,
   enqueueDeleteCanvas,
   enqueuePutCanvas,
+  isOnline,
   kickSyncEngine,
   resumeStorageSync
 } from './engine'
@@ -10,6 +11,7 @@ export {
   dropCanvasUploads,
   keepBothVersions,
   replaceStoredVersion,
+  saveNewDocument,
   takeStoredVersion
 } from './conflicts'
 export { followUpload, type UploadOutcome } from './follow'

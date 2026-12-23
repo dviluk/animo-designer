@@ -483,5 +483,18 @@ export const cloudMessageDefaults = {
   reportFailed: 'The report didn’t go through. Try again later.',
   reportTooMany: 'This file can’t take more reports today. Try again tomorrow.',
   reportEmailInvalid: 'Enter an email address, or leave it empty.',
-  versionCopyName: params('{name} (copy)')
+  versionCopyName: params('{name} (copy)'),
+  versionRestoreUnsaved:
+    'The latest changes couldn’t be saved, so nothing was restored. Try again.',
+  unsavedCopyName: params('{name}, unsaved changes {time}'),
+  unsavedCopyInWorkspace: params(
+    'This design has a newer version. Your unsaved changes are in “{name}”, in the same workspace.'
+  ),
+  unsavedCopyOnDevice: params(
+    'This design has a newer version. Your unsaved changes are in “{name}”, only on this device until they’re uploaded.'
+  ),
+  unsavedCopyInTab: params(
+    'This design has a newer version. Your unsaved changes are in the tab “{name}”, which isn’t saved yet.'
+  ),
+  unsavedCopyOpen: 'Open the copy'
 } as const

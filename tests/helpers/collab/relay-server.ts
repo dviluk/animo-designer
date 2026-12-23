@@ -93,6 +93,8 @@ export async function startTestRelay() {
     /** Tells a document's rooms one of its comment threads changed, as the server does. */
     announceComments: (documentId: string, threadId: string) =>
       relay.announceComments(documentId, threadId),
+    /** Ends a document's rooms as a restore does. */
+    startOver: (documentId: string) => relay.startOver(documentId),
     /**
      * Joins a document's room with the given permission, as a guest or a signed-in user, at
      * `roomEpoch`: a restore moves the document to the next epoch's room.

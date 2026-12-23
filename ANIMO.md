@@ -317,18 +317,9 @@ secrets.
   hold under the root its own copy had. That root stays, as the file's document record. A real edit counts and is
   saved as before.
 - **The limits:**
-  - The window still joins the new room without reading the newer version first (`startCloudRoom`,
-    `src/app/cloud/rooms/live.ts`), so its reader still holds the older file. When someone edits there, the window's
-    save can still take a page the room holds no layers for from that older file. Reading the newer version before
-    joining would close that, but a window with unsaved offline edits needs a choice made for them first.
-  - Until then, what the person drew offline on the pages of the window's own copy is dropped when the window follows
-    the room, on every page the room holds. It never reached the room or a save before this change either. What they
-    edit while the room is on its way is kept by the fifteenth change.
-  - The name is not this change's. That revision's file also named the design as it was before its approval (its
-    `meta.json`, never the server's name for it). One way to that, read but not run: a window a restore moves reloads
-    the restored version under the name it showed (`reloadStorageDocumentInTab`, `src/app/tabs/open/storage.ts`), and
-    the first window in the new room gives the room its own name (`shareDocument`, `src/app/collab/session.ts`), which
-    every window there then shows and saves.
+  - The window now reads the newer version before it joins, and keeps what it changed offline in a copy (the
+    seventeenth change). This one still guards a window that joins with an older copy all the same, as when the server
+    is one from before that change.
 - **The setting:** none; this is a fix. If upstream fixes it, take theirs and drop this change.
 - **The files:** `packages/collab/src/document/sync.ts` (`takeFromRoom`), `packages/collab/src/room/session.ts`
   (`takeFromRoom`, `ownRootId`; upstream moved the room's session there from `src/app/collab/session.ts`),
@@ -448,8 +439,7 @@ secrets.
     the ten seconds count, from the start of the join. The clock counts at most one second for each time the window was
     too busy to hear the room, so a large design still being laid out doesn't use it up; in a tab nobody sees, which
     ticks as seldom as once a minute, it counts all of the time. After a restore the time counts from when the restored
-    version is in, whether or not anyone looks at the tab; on a shared link, which shows the older version until the
-    room answers, from when the room's ticket is in.
+    version is in, whether or not anyone looks at the tab, on a shared link too.
   - **What is edited from then on is recorded,** and a room left before it answered, as when the account changes, leaves
     the recording to the next one. When the room arrives, those edits come off, the room's copy takes the file's place,
     and they go back on top, each writing only the fields and the places it changed. A layer drawn here is sent whole;
@@ -501,16 +491,9 @@ secrets.
     in the code panel when the account changes is dropped the same way.
   - A picture, icon, SVG, Mermaid diagram or Figma paste begun before the wait can still land during it. It is recorded,
     and goes on top of the room's copy whole.
-  - What is edited on the older version while a restore's room is still to answer goes onto the restored one. That takes
-    a shared link whose time is over, or slide notes typed there as the restore came, or a restored version that could
-    not be fetched.
   - Someone who may only view a design can edit it when its room's ticket takes over ten seconds, at an open or after a
     change of account. What they edit goes once the ticket is in.
   - The recording is only in the window: a page reloaded before the room answered has lost it.
-  - A window left on an older version also sends the pages it had open that the room lacks, as it already did for a page
-    it shows after joining. A window can't tell that it is older when it joins: its ticket names no version, and the
-    window doesn't keep which one it read. Reading the newer version before joining would close it (the tenth change's
-    first limit).
   - When two windows fill one empty room, or first show one page, at the same moment, some of what was edited in the
     window whose copy goes is lost. Letting one window alone fill the room would take more: the relay names the windows
     there and not which may edit, and the first can close before it has sent anything. What is lost:
@@ -594,6 +577,82 @@ secrets.
   `tests/helpers/collab/relay-server.ts` hands its relay Node's compression, so every test of two windows uses it.
   With `NODE_ENV=development`, the "values" case of `passes.test.ts` fails before it reaches the relay: Yjs freezes what
   a document is given in that mode, and can't freeze the case's byte array inside an object.
+
+## The seventeenth change: a window left on an older version reads the newer one before it joins
+
+- **What upstream does:** restoring a version moves a design to a new room. A window that was in the old room moves
+  along. One that wasn't, as when nobody was signed in or it had no connection, joins the new room later with the file
+  it had. The new room is often still empty, and an empty room takes the document of the first window in it: the older
+  version so becomes the design again, for everyone, and the next save stores it. On a shared link, every restore did
+  that. What the window had changed without a connection was dropped, or went onto the restored version. And a window
+  that was only reloaded with an unsent file, in a room that never closed, saved that file over everyone's work.
+- **Why we change it:** a window nobody was using could take an approved design back to the version before its
+  approval. An approved design must stay what was approved, and no one's work may go without a word.
+- **What it does:**
+  - **The window reads the newer version before it joins.** The room's ticket names the design's newest revision
+    (`revisionId`) beside the room, and a download names the room its revision belongs to (`roomEpoch`). The window and
+    this device's copy keep which room the design was in and which revision they hold. When they don't match, the window
+    downloads the newer version, shows it under the name the server has, asks for a new ticket, and joins then. It takes
+    no edits meanwhile.
+  - **What only this window has goes to a copy.** That is what it edited that no saved version holds: without a
+    connection, signed out, or in the last moments before the restore, as the room counts each window's edits (`saves`,
+    `packages/collab/src/saves.ts`); and what a window saved on this device and never sent, also one that has closed
+    since. The copy is a new design in the same workspace, with everything the window showed. A window without such
+    edits makes none, and says nothing.
+  - **The copy's name** is the design's with what it holds and when it was changed. A name of dated parts keeps its
+    shape: `2026-12-13 · Tasks · Day view: badges · approved` gives
+    `2026-12-22 · Tasks · Day view: badges, unsaved changes 14:05 · draft`.
+  - **One message** says the design has a newer version and where the changes are, with a button that opens the copy. It
+    stays until it is closed, and says "only on this device" until the copy is uploaded.
+  - **Someone who can't add a design there,** as a viewer or whoever opened a shared link, gets the changes in an
+    unsaved tab beside the design instead.
+  - **When something fails on the way,** as a download or a full disk, the window keeps what it shows, stays out of the
+    room, and tries again, after a second at first and at most a minute apart. A save made meanwhile comes back as a
+    conflict, and never goes over the newer version.
+  - **On this device,** a window that is still on the older version can't save it over the newer copy another window
+    put there: the save says no, and the window stays unsaved.
+  - **The window that saves for the room** waits until the room has answered before it uploads or settles anything. It
+    then saves what the room holds, not the file it had waiting. A file another window left on this device goes to a
+    copy first, when the room never had its edits.
+  - **Restoring a version uploads the latest changes first,** so the history has them. When that fails, nothing is
+    restored, and the message says so, after two seconds without a network and a minute at most. Opening a version as a
+    copy still works then.
+- **The limits:**
+  - A server from before this change names no revision. A window that never was in a room of the design then joins as
+    before; one that was goes by the room.
+  - Taking back someone's access, or a link, moves a design to a new room as well. What a window had changed without a
+    connection goes to a copy then too, though the design wasn't restored.
+  - It doesn't end the old room, as a restore does, so windows move on one by one as their tickets run out, up to some
+    minutes apart. What the last ones save meanwhile can be replaced by a window that moved on before them. That was so
+    before this change; the fix is to end the room as the access is taken back.
+  - The window that saves for the room also holds what others changed in it since the last save. When the design moves
+    on at that moment, those changes can be in two copies: its own, and that of whoever made them.
+  - Two windows of one browser share one file on the device. When both save without a connection the last one stays, so
+    what the other had changed is lost if that one was closed before it came back. When both stay open, the one that
+    saves for the room can't tell, so it keeps the other's file in a copy although those changes reach the design too.
+  - A window whose connection died takes up to 40 seconds to notice. What it saves in that time counts as in the room,
+    so no copy is made of it if the window closes at once and the design is restored before it opens again.
+  - What someone changed without a connection stays on their device, in a tab, when they were made a viewer meanwhile.
+  - A window can read the design once more than it had to, when someone saves between its download and its ticket.
+  - Edits this device had saved without a connection, and a window read again before it was in the room, go to a copy
+    even when the design wasn't restored: nothing recorded which edits they are, so they can't go on top of the room.
+- **The setting:** none; this is a fix. If upstream fixes it, take theirs and drop this change.
+- **The files:**
+  - the ticket and the download: `collaboration.ts` and `documents.ts` in `packages/cloud/src/contract/`,
+    `collaboration/service.ts` and `documents/service.ts` in `packages/cloud/src/server/`;
+  - which version a window and a device hold: `src/app/storage/shown.ts` (new), `types.ts`, `meta.ts`, `memory.ts` and
+    `idb.ts` in `src/app/storage/local-store/`, `sync/persist.ts` and `sync/conflicts.ts` beside it,
+    `src/app/document/io/write.ts` and `src/app/tabs/open/storage.ts`;
+  - moving on: `approach.ts` and `newer-version.ts` (new), `saver.ts` (from `live.ts`), `live.ts`, `wait.ts` and
+    `upload.ts` in `src/app/cloud/rooms/`, `sharing/link.ts` beside it, `src/app/tabs/open/file.ts` and
+    `src/app/collab/held-edits.ts`;
+  - the copy: `unsaved-copy.ts` and `unsaved-copy-name.ts` (new) in `src/app/cloud/documents/`,
+    `src/app/tabs/open/unsaved.ts` (new), and six texts in every language (`cloud/editor`);
+  - the restore: `src/app/cloud/versions/actions.ts` and `CloudVersionHistory.vue`.
+- **The tests:** `tests/integration/collab/cloud/newer-version.test.ts` with `tests/helpers/collab/design-server.ts`
+  (both new), cases in `share-link.test.ts` and `waiting.test.ts` beside it, `tests/app/storage/local-store.test.ts`,
+  `packages/collab/tests/saves.test.ts`, `collaboration/service.test.ts` and `documents/versions.test.ts` in
+  `packages/cloud/tests/integration/server/`, and `tests/app/cloud/documents/unsaved-copy-name.test.ts` (new).
 
 ## What still reaches outside
 

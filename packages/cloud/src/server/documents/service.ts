@@ -128,6 +128,13 @@ export function createDocumentService(
     documentId: string,
     lookup: typeof getDocumentSummaryRow = getDocumentSummaryRow
   ): Promise<DocumentDownload> {
+    // Before the document: when it moves to another room in between, the client finds its epoch old
+    // and reads again, rather than take an older revision for the new room's.
+    const room = await database
+      .selectFrom('document')
+      .select('collaborationEpoch')
+      .where('id', '=', documentId)
+      .executeTakeFirst()
     const row = await lookup(database, documentId)
     if (!row?.currentRevisionId) throw new DocumentNotFoundError()
     const document: DocumentSummary = documentSummary(row)
@@ -155,7 +162,8 @@ export function createDocumentService(
       contentType: revision.contentType,
       download: await objects.createDownload({ key: revision.objectKey, expiresAt }),
       images: await revisionImageDownloads(database, objects, revision.revisionId, expiresAt),
-      cover: revision.coverChecksum
+      cover: revision.coverChecksum,
+      roomEpoch: room?.collaborationEpoch
     }
   }
 

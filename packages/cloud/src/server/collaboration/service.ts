@@ -45,6 +45,8 @@ export type CollaborationTicketClaims = {
   /** Why a peer who could edit only views, which the editor explains; never part of the token. */
   readOnly?: 'storage-limit'
   roomEpoch: number
+  /** The document's newest revision, which the ticket names for the editor; never part of the token. */
+  revisionId?: string | null
   /**
    * The relay that enforces writes; without one the ticket is for peer-to-peer rooms. The ticket's
    * URL names the document, so a runtime can route the socket to where the room lives.
@@ -60,6 +62,7 @@ export async function signCollaborationTicket({
   permission,
   readOnly,
   roomEpoch,
+  revisionId,
   relayURL
 }: CollaborationTicketClaims): Promise<CollaborationTicket> {
   const issuedAt = Math.floor(Date.now() / 1000)
@@ -84,6 +87,7 @@ export async function signCollaborationTicket({
     token,
     provider: 'trystero' as const,
     ...(readOnly && { readOnly }),
+    ...(revisionId !== undefined && { revisionId }),
     ...claims,
     roomKey,
     expiresAt: new Date(expiresAtSeconds * 1000).toISOString(),
@@ -130,6 +134,19 @@ export function createCollaborationTicketService({
     return { permission }
   }
 
+  /** The document's room, with the revision it was saved as last: read as one, so they agree. */
+  async function documentRoom(documentId: string) {
+    const document = await database
+      .selectFrom('document')
+      .select(['collaborationEpoch', 'currentRevisionId'])
+      .where('id', '=', documentId)
+      .where('deletedAt', 'is', null)
+      .where('disabledAt', 'is', null)
+      .executeTakeFirst()
+    if (!document) throw new DocumentNotFoundError()
+    return { roomEpoch: document.collaborationEpoch, revisionId: document.currentRevisionId }
+  }
+
   return {
     async issueUserTicket(actor: CloudActor, documentId: string): Promise<CollaborationTicket> {
       const access = await resolveDocumentAccess(database, actor.userId, documentId)
@@ -144,14 +161,7 @@ export function createCollaborationTicketService({
           throw new DocumentNotFoundError()
         }
       }
-      const document = await database
-        .selectFrom('document')
-        .select('collaborationEpoch')
-        .where('id', '=', documentId)
-        .where('deletedAt', 'is', null)
-        .where('disabledAt', 'is', null)
-        .executeTakeFirst()
-      if (!document) throw new DocumentNotFoundError()
+      const room = await documentRoom(documentId)
       return signCollaborationTicket({
         authSecret,
         documentId,
@@ -161,7 +171,7 @@ export function createCollaborationTicketService({
           documentId,
           actor.scopes && !scopesAllow(actor.scopes, 'documents:write') ? 'view' : access.permission
         )),
-        roomEpoch: document.collaborationEpoch,
+        ...room,
         relayURL
       })
     },
@@ -185,20 +195,13 @@ export function createCollaborationTicketService({
           throw new DocumentNotFoundError()
         }
       }
-      const document = await database
-        .selectFrom('document')
-        .select('collaborationEpoch')
-        .where('id', '=', resolved.documentId)
-        .where('deletedAt', 'is', null)
-        .where('disabledAt', 'is', null)
-        .executeTakeFirst()
-      if (!document) throw new DocumentNotFoundError()
+      const room = await documentRoom(resolved.documentId)
       return signCollaborationTicket({
         authSecret,
         documentId: resolved.documentId,
         principal: resolved.principal,
         ...(await ticketPermission(resolved.documentId, resolved.permission)),
-        roomEpoch: document.collaborationEpoch,
+        ...room,
         relayURL
       })
     }

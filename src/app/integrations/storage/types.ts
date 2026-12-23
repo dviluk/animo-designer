@@ -49,6 +49,10 @@ export type StorageDocument = StorageDocumentMetadata & {
 export type StorageDocumentContent = {
   bytes: Uint8Array
   revision: string | null
+  /** The document's name as it was read, when the provider keeps one beside the file. */
+  name?: string
+  /** The epoch of the document's room the bytes belong to, when the provider says. */
+  roomEpoch?: number
 }
 
 export type StoragePutOptions = {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 
 import * as v from 'valibot'
 
+import { SceneGraph } from '@open-pencil/scene-graph'
 import { repoPath } from '@open-pencil/test-support/paths'
 
 import { readReloadSource } from '@/app/document/io/reload-source'
@@ -55,6 +56,7 @@ const EMPTY_FILE_INFO = {
 function writer(options: Partial<Parameters<typeof createDocumentWriter>[0]> = {}) {
   return createDocumentWriter({
     state: { documentName: 'Document' },
+    getGraph: () => new SceneGraph(),
     getFilePath: () => '/tmp/document.fig',
     getFileHandle: () => null,
     getStorageBinding: () => null,

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'bun:test'
 
 import { createDefaultEditorState } from '@open-pencil/core'
+import { SceneGraph } from '@open-pencil/scene-graph'
 import { asDouble } from '@open-pencil/test-support/doubles'
 
 import * as browserIO from '@/app/document/io/browser'
@@ -32,6 +33,7 @@ function createSaveHarness(
   const setSourceIdentity = vi.fn()
   const actions = createSaveActions({
     state,
+    getGraph: () => new SceneGraph(),
     version: () => 1,
     buildFigStream,
     getFilePath: () => null,

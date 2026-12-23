@@ -3,6 +3,7 @@ export type {
   LocalCanvasWriteInput,
   LocalSyncStatus
 } from '@/app/storage/local-store/types'
+export { NewerLocalCopyError } from '@/app/storage/local-store/types'
 export type { LocalCanvasStore } from '@/app/storage/local-store/store'
 export {
   getLocalCanvasStore,

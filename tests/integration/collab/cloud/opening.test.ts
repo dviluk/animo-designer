@@ -13,7 +13,7 @@ import { versionListRevision } from '@/app/cloud/versions/history'
 import { useCollabIdentity } from '@/app/collab/identity'
 import { openDocumentRoom, roomById, roomForStore } from '@/app/collab/rooms'
 import { createEditorStore } from '@/app/editor/session'
-import { createMemoryLocalCanvasStore } from '@/app/storage/local-store'
+import { createMemoryLocalCanvasStore, getLocalCanvasStore } from '@/app/storage/local-store'
 import { resetLocalCanvasStoreForTests } from '@/app/storage/local-store/store'
 import { createMemoryOutbox, resetOutboxForTests } from '@/app/storage/sync'
 
@@ -457,12 +457,14 @@ describe('Cloud document rooms, opening', () => {
     await until(() => savedLayerNames(relay, documentId).includes('Six edited'))
     await settle()
 
+    // The tab writes what the room lacks a save of as soon as the room has answered.
+    await until(() => !grace.hasUnsavedChanges())
     expect({
       roomUnsaved: room.session.saves.unsaved(),
       markedChanged: marked.length > 0,
-      tabUnsaved: grace.hasUnsavedChanges(),
+      written: (await getLocalCanvasStore().getMeta(documentId))?.hasFig,
       saves: grace.state.autosaveEnabled
-    }).toEqual({ roomUnsaved: true, markedChanged: true, tabUnsaved: true, saves: true })
+    }).toEqual({ roomUnsaved: true, markedChanged: true, written: true, saves: true })
   })
 })
 

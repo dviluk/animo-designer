@@ -51,14 +51,22 @@ export function trackRoomSaves(ydoc: Y.Doc, content: readonly object[]) {
   const notify = () => {
     for (const handler of handlers) handler()
   }
+  /** The edits counted so far: everyone's, or those `clients` made. */
+  function counts(clients?: ReadonlySet<string>): EditCounts {
+    const all = readCounts(edits)
+    return clients ? new Map([...all].filter(([made]) => clients.has(made))) : all
+  }
   ydoc.on('afterTransaction', countEdit)
   edits.observe(notify)
   saved.observe(notify)
 
   return {
-    counts: (): EditCounts => readCounts(edits),
-    /** Whether the room holds edits no stored revision has. */
-    unsaved: () => hasEditsBeyond(readCounts(edits), readCounts(saved)),
+    counts,
+    /**
+     * Whether the room holds edits no stored revision has: anyone's, or those `clients` made, as
+     * one window has a client for each time it was in the room.
+     */
+    unsaved: (clients?: ReadonlySet<string>) => hasEditsBeyond(counts(clients), readCounts(saved)),
     /** Records that a stored revision now holds the edits `counts` counted. */
     markSaved(counts: EditCounts) {
       const current = readCounts(saved)

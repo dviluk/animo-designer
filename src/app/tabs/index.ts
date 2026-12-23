@@ -22,7 +22,7 @@ import {
 } from '@/app/tabs/state'
 
 export { isTabIdFromAnotherPageLoad } from '@/app/tabs/id'
-export { openFileInNewTab } from '@/app/tabs/open/file'
+export { openFileInNewTab, reloadFileInTab } from '@/app/tabs/open/file'
 export { readFigBytes } from '@/app/tabs/open/fig'
 export {
   discardRecoverySnapshot,
@@ -31,6 +31,7 @@ export {
 } from '@/app/tabs/open/recovery'
 export { onTabDocumentReplaced, onTabDocumentShown } from '@/app/tabs/open/show'
 export { openStorageDocumentInNewTab, reloadStorageDocumentInTab } from '@/app/tabs/open/storage'
+export { openUnsavedDocument } from '@/app/tabs/open/unsaved'
 export {
   activeTab,
   allTabs,

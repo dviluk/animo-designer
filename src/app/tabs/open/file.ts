@@ -224,16 +224,41 @@ async function finishFileOpen(
   }
 }
 
+/**
+ * Shows `file` in the tab in place of its document, as a newer version of it that has no file of
+ * its own to save to; `placed` runs once it is in.
+ */
+export async function reloadFileInTab(
+  store: EditorStore,
+  file: File,
+  placed: () => void
+): Promise<void> {
+  const load = store.preparationController.begin({ kind: 'document-reload', subject: file.name })
+  try {
+    await showFileGraph(store, file, { modified: null, placed }, load)
+    load.complete()
+  } catch (error) {
+    failPreparation(load, 'decode-failed', error)
+    throw error
+  }
+}
+
 async function showFileGraph(
   store: EditorStore,
   file: File,
   {
     handle,
     path,
-    modified
-  }: { handle?: FileSystemFileHandle; path?: string; modified: number | null },
+    modified,
+    placed
+  }: {
+    handle?: FileSystemFileHandle
+    path?: string
+    modified: number | null
+    placed?: () => void
+  },
   load: EditorPreparationHandle,
-  beforeReplace: () => void
+  beforeReplace?: () => void
 ) {
   await untilAborted(nextFrame(), load.signal)
   load.update({ phase: 'reading', detail: file.name })
@@ -266,6 +291,7 @@ async function showFileGraph(
     () => {
       store.setDocumentSource(file.name, sourceFormat, handle, path, modified)
       if (isFig && path) watchOpenedFigCover(path, store)
+      placed?.()
     },
     load,
     beforeReplace

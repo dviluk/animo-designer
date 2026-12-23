@@ -17,9 +17,10 @@ import { cloudDiscoveryFixture } from '#tests/helpers/cloud/discovery'
 import { cleanups } from '#tests/helpers/collab/cloud'
 import { tabReading } from '#tests/helpers/collab/component-tabs'
 
-const ORIGIN = 'https://cloud-tab.example.com'
+export const ORIGIN = 'https://cloud-tab.example.com'
 
-const refused = (status: number, code: string) => Response.json({ error: { code } }, { status })
+export const refused = (status: number, code: string) =>
+  Response.json({ error: { code } }, { status })
 
 /** What the tab's Cloud server answers; a test may change it while the tab is open. */
 export interface CloudTabServer {
@@ -31,6 +32,8 @@ export interface CloudTabServer {
   ticket: () => Promise<CollaborationTicket | number>
   /** The stored document, asked for as a restore does; the tab's own file unless given. */
   download?: () => Promise<Response>
+  /** Answers a request before the helper does, or leaves it to the helper with nothing. */
+  answer?: (request: Request, pathname: string) => Promise<Response | undefined>
 }
 
 /** What a server says of a document's stored revision, its file to be read from `url`. */
@@ -57,19 +60,22 @@ export async function storedRevision(documentId: string, file: Uint8Array, url: 
 }
 
 /**
- * Someone's tab of a stored Cloud document, signed in to its server and not in its room yet, which
- * `startCloudRoom` joins. `onServer: false` is a new design, whose first upload is still to come.
+ * The app on a device that keeps nothing yet, signed in to the server of the stored document
+ * `file`. Returns where the server's documents are, and the device's copies of them.
  */
-export async function openCloudTab(
+export async function signInToCloud(
   file: Uint8Array,
   documentId: string,
   server: CloudTabServer,
-  { onServer = true }: { onServer?: boolean } = {}
+  containerId = 'workspace'
 ) {
   const requests = spyOn(globalThis, 'fetch').mockImplementation(
-    fetchStub(async (input) => {
+    fetchStub(async (input, init) => {
       if (server.reachable === false) throw new TypeError('Failed to fetch')
-      const { pathname } = new URL(input instanceof Request ? input.url : String(input))
+      const request = input instanceof Request ? input : new Request(String(input), init)
+      const { pathname } = new URL(request.url)
+      const answer = await server.answer?.(request, pathname)
+      if (answer) return answer
       if (pathname === '/.well-known/openpencil') {
         return Response.json(cloudDiscoveryFixture(ORIGIN))
       }
@@ -101,11 +107,31 @@ export async function openCloudTab(
   resetLocalCanvasStoreForTests(local)
   const connected = await addCloudServer({ kind: 'self-hosted', url: ORIGIN })
   await refreshCloudConnection(connected)
+  cleanups.push(() => {
+    removeCloudServer(connected.id)
+    resetOutboxForTests()
+    resetLocalCanvasStoreForTests()
+    requests.mockRestore()
+  })
   const place = {
     providerId: CLOUD_STORAGE_PROVIDER_ID,
     profileId: connected.id,
-    containerId: 'workspace'
+    containerId
   }
+  return { place, local, refreshAccount: () => refreshCloudConnection(connected) }
+}
+
+/**
+ * Someone's tab of a stored Cloud document, signed in to its server and not in its room yet, which
+ * `startCloudRoom` joins. `onServer: false` is a new design, whose first upload is still to come.
+ */
+export async function openCloudTab(
+  file: Uint8Array,
+  documentId: string,
+  server: CloudTabServer,
+  { onServer = true }: { onServer?: boolean } = {}
+) {
+  const { place, local, refreshAccount } = await signInToCloud(file, documentId, server)
   await local.writeCanvas({
     ...place,
     id: documentId,
@@ -117,14 +143,8 @@ export async function openCloudTab(
   const store = await tabReading('this thread', file)
   store.setStorageDocumentSource({ ...place, documentId }, 'Design')
   const tab = createTab(store)
-  cleanups.push(async () => {
-    await closeTab(tab.id, 'discard')
-    removeCloudServer(connected.id)
-    resetOutboxForTests()
-    resetLocalCanvasStoreForTests()
-    requests.mockRestore()
-  })
-  return { store, tab, refreshAccount: () => refreshCloudConnection(connected) }
+  cleanups.push(() => closeTab(tab.id, 'discard'))
+  return { store, tab, refreshAccount }
 }
 
 /** Makes a room's time pass in a moment, until the returned function is called. */

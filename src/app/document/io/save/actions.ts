@@ -1,3 +1,4 @@
+import type { SceneGraph } from '@open-pencil/scene-graph'
 import { isAbortError } from '@open-pencil/std/errors'
 import { messageStores } from '@open-pencil/vue/i18n'
 
@@ -18,6 +19,7 @@ type SaveActionsOptions = Omit<
   'getSavedVersion' | 'getSourceModified' | 'setSourceModified'
 > & {
   state: NamedDocumentState
+  getGraph: () => SceneGraph
   /** The document's content revision, recorded as the saved version. */
   version: () => number
   /** The `.fig`, encoded and compressed, streaming as its target writes it. */
@@ -33,6 +35,7 @@ type SaveActionsOptions = Omit<
 
 export function createSaveActions({
   state,
+  getGraph,
   version: currentVersion,
   buildFigStream,
   getFilePath,
@@ -57,6 +60,7 @@ export function createSaveActions({
 }: SaveActionsOptions) {
   const writeFile = createDocumentWriter({
     state,
+    getGraph,
     getFilePath,
     getFileHandle,
     getStorageBinding,

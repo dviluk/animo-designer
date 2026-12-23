@@ -49,6 +49,23 @@ describe('room saves', () => {
     expect(ada.saves.unsaved()).toBe(false)
   })
 
+  test('some peers’ edits are counted and saved on their own', () => {
+    const ada = peer()
+    const grace = peer()
+    ada.nodes.set('1:2', new Y.Map())
+    exchange(ada.ydoc, grace.ydoc)
+    const graces = new Set([String(grace.ydoc.clientID)])
+    expect(grace.saves.unsaved(graces)).toBe(false)
+
+    grace.nodes.set('1:3', new Y.Map())
+    expect(grace.saves.unsaved(graces)).toBe(true)
+    expect(grace.saves.counts(graces)).toEqual(new Map([[String(grace.ydoc.clientID), 1]]))
+
+    grace.saves.markSaved(grace.saves.counts(graces))
+    expect(grace.saves.unsaved(graces)).toBe(false)
+    expect(grace.saves.unsaved()).toBe(true)
+  })
+
   test('a save that held fewer edits leaves the later ones unsaved', () => {
     const { nodes, saves } = peer()
     nodes.set('1:2', new Y.Map())

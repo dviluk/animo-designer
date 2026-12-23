@@ -147,6 +147,11 @@ export function createDocumentSourceActions({
     return exportFigFileStream(editor.graph, { ...figExportOptions(), withoutComments })
   }
 
+  /** The document's bytes as its next save writes them, for a copy that is saved elsewhere. */
+  async function buildFigBytes(): Promise<Uint8Array> {
+    return new Uint8Array(await new Response(await buildFigStream()).arrayBuffer())
+  }
+
   /**
    * A write changes the file's time, which keys its Home preview, so the sharp cover is drawn
    * again for it; without it Home falls back to the small cover inside the file. An edit made
@@ -205,6 +210,7 @@ export function createDocumentSourceActions({
 
   const { saveFigFile, saveFigFileAs, writeFile } = createSaveActions({
     state,
+    getGraph: () => editor.graph,
     version: changes.revision,
     buildFigStream,
     getFilePath,
@@ -537,6 +543,7 @@ export function createDocumentSourceActions({
     saveFigFileCopy: (write: (data: Uint8Array) => Promise<void>) =>
       saveAndTrack(() => saveFigFileCopy(write)),
     saveFigFileToStorage,
+    buildFigBytes,
     setKeptDocumentSource,
     startWatchingCurrentFile,
     disposeDocumentIO,

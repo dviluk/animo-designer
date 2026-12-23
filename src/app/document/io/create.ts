@@ -94,6 +94,7 @@ export function createDocumentIOActions(
     saveFigFileToPath: sourceActions.saveFigFileToPath,
     saveFigFileCopy: sourceActions.saveFigFileCopy,
     saveFigFileToStorage: sourceActions.saveFigFileToStorage,
+    buildFigBytes: sourceActions.buildFigBytes,
     startWatchingCurrentFile: sourceActions.startWatchingCurrentFile,
     /** Reloads the file, or with unsaved changes offers to, as when it changed on disk. */
     reloadFromDisk: () => void reloadFromDisk(),

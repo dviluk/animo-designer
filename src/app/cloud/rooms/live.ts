@@ -1,28 +1,16 @@
-import { isEqual } from 'es-toolkit'
-import * as v from 'valibot'
 import { effectScope, onScopeDispose, shallowRef, watch } from 'vue'
 
 import { cloudRoomImages, cloudTicketRelayJoin } from '@open-pencil/cloud/client'
-import { cloudPresenceSchema } from '@open-pencil/cloud/contract'
+import type { CollaborationTicket } from '@open-pencil/cloud/contract'
 import { type JoinCollabRoom, RELAY_SERVER_PEER, type RoomImageStore } from '@open-pencil/collab'
-import { minOf } from '@open-pencil/std/arrays'
 
 import { beginHoldingEdits, dropHeldEdits } from '@/app/collab/held-edits'
 import { leaveRoom, openDocumentRoom, roomForStore } from '@/app/collab/rooms'
 import type { RoomIdentity, RoomSession } from '@/app/collab/session'
 import type { EditorStore } from '@/app/editor/session'
-import { createStorageAdapter } from '@/app/integrations/storage'
 import { storageFetch } from '@/app/integrations/storage/s3/fetch'
-import { getLocalCanvasStore } from '@/app/storage/local-store'
-import {
-  adoptStoredVersion,
-  dropCanvasUploads,
-  kickSyncEngine,
-  replaceStoredVersion
-} from '@/app/storage/sync'
-import { onStorageWorkspaceEvent } from '@/app/storage/workspace/events'
-import { allTabs, getTabForStore, getTabsSnapshot, reloadStorageDocumentInTab } from '@/app/tabs'
-import { onTabDocumentReplaced } from '@/app/tabs/open/show'
+import { leaveShownRoom, shownDocument } from '@/app/storage/shown'
+import { allTabs, getTabForStore, getTabsSnapshot } from '@/app/tabs'
 
 import { cloudCommentsChanged } from '../comments/followers'
 import { isCloudBinding } from '../documents/status'
@@ -30,8 +18,11 @@ import { cloudConnection, cloudConnections, type CloudSessionState } from '../se
 import { cloudShareTarget } from '../sharing/document'
 import { versionsChanged } from '../versions/history'
 import { serveRoomAgentTools } from './agent-tools'
+import { joinLater, stopJoiningLater, ticketToJoin, type RoomApproach } from './approach'
 import { accountRoomIdentity } from './identity'
-import { onceOnServer, shareRoomUploads, uploadStoredDocument } from './upload'
+import { rememberRoom } from './newer-version'
+import { electCloudSaver, followSaver } from './saver'
+import { shareRoomUploads, uploadStoredDocument } from './upload'
 import { awaitRoom, waitForTicket, type RoomWait } from './wait'
 
 /** Each Cloud tab's permission in its room, for the status beside the name. */
@@ -57,121 +48,6 @@ function setAtStorageLimit(store: EditorStore, atLimit: boolean) {
   if (atLimit) next.add(store)
   else next.delete(store)
   cloudRoomsAtStorageLimit.value = next
-}
-
-/**
- * The editor that saves the room's document: the one with the lowest presence client among
- * signed-in editors, as the relay stamps them. Guests from a link may edit but cannot save.
- * Everyone else sees edits through the room, so nobody's revision conflicts with anyone else's.
- */
-export function electCloudSaver(
-  presence: ReadonlyMap<number, Record<string, unknown>>,
-  self: { clientId: number; canSave: boolean }
-): number | null {
-  const editors = [...presence]
-    .filter(([clientId, state]) => {
-      if (clientId === self.clientId) return self.canSave
-      const cloud = v.safeParse(cloudPresenceSchema, state.cloud)
-      return cloud.success && cloud.output.permission === 'edit' && cloud.output.kind === 'user'
-    })
-    .map(([clientId]) => clientId)
-  return editors.length ? minOf(editors) : null
-}
-
-/** Building on the server's latest revision: the room already holds every edit in it. */
-async function catchUpWithServer(store: EditorStore): Promise<void> {
-  const binding = store.getStorageBinding()
-  if (!binding) return
-  const documents = await createStorageAdapter(binding).listDocuments()
-  const current = documents.find((document) => document.id === binding.documentId)
-  if (current?.revision) {
-    await getLocalCanvasStore().updateMeta(binding.documentId, { remoteRevision: current.revision })
-  }
-}
-
-/**
- * Keeps this tab saving only while it is the room's saver, for as long as the current effect
- * scope runs. A tab that stops drops its queued uploads, since the room holds those edits; the
- * saver overwrites a revision it conflicts with, since the room's document already has every edit
- * in it, unless that revision is a restore, which moves the room on instead. The saver saves
- * whatever edits the room holds unsaved, its own or anyone's, and once the server has them tells
- * the room so. Returns whether this tab saves now.
- */
-function followSaver(
-  store: EditorStore,
-  session: RoomSession,
-  canSave: boolean,
-  roomIsCurrent: () => Promise<boolean>
-): () => boolean {
-  let saving: boolean | null = null
-  const documentId = () => store.getStorageBinding()?.documentId ?? null
-
-  async function decide() {
-    const saver = electCloudSaver(session.presence(), { clientId: session.clientId, canSave })
-    const next = saver === session.clientId
-    if (next === saving) return
-    saving = next
-    store.state.autosaveEnabled = next
-    // Edits an earlier saver left without uploading, or made where nobody saved, are this tab's now.
-    if (next && session.saves.unsaved()) store.markDocumentChanged()
-    const id = documentId()
-    if (!id) return
-    if (!next) {
-      await dropCanvasUploads(id)
-      return
-    }
-    if (!(await roomIsCurrent())) return
-    await catchUpWithServer(store).catch(() => undefined)
-    // Only a stored document saves without asking where; the room never adds a file prompt.
-    if (store.getStorageBinding() && store.hasUnsavedChanges()) await store.saveFigFile()
-  }
-
-  /** Tells the room its edits are saved once this tab's upload of all of them is on the server. */
-  async function markUploaded(id: string) {
-    const clean = () => saving === true && !store.hasUnsavedChanges()
-    if (!clean() || !session.saves.unsaved()) return
-    const counts = session.saves.counts()
-    const meta = await getLocalCanvasStore().getMeta(id)
-    // An edit that arrived meanwhile is in a later save, and so is not saved yet.
-    if (meta?.syncStatus !== 'synced' || !clean() || !isEqual(counts, session.saves.counts()))
-      return
-    session.saves.markSaved(counts)
-  }
-
-  async function settleConflict(id: string) {
-    if (!saving) return
-    const meta = await getLocalCanvasStore().getMeta(id)
-    if (meta?.syncStatus !== 'conflict' || !(await roomIsCurrent())) return
-    await replaceStoredVersion(id)
-    await kickSyncEngine()
-  }
-
-  watch(session.peers, () => void decide(), { immediate: true })
-  // Edits in a tab that does not save are kept by the room and uploaded by the saver, so the
-  // tab neither calls them unsaved nor asks about them on closing.
-  watch(
-    () => store.hasUnsavedChanges(),
-    (dirty) => {
-      if (dirty && saving === false) store.markDocumentSaved()
-      const id = documentId()
-      if (!dirty && id) void markUploaded(id)
-    }
-  )
-  // What the tab takes from the room is no edit of its own; the room says what is unsaved.
-  onScopeDispose(
-    session.saves.onChange(() => {
-      if (saving === true && session.saves.unsaved()) store.markDocumentChanged()
-    })
-  )
-  onScopeDispose(
-    onStorageWorkspaceEvent((event) => {
-      const id = documentId()
-      if (!id || event.documentId !== id) return
-      void settleConflict(id)
-      void markUploaded(id)
-    })
-  )
-  return () => saving === true
 }
 
 /**
@@ -375,7 +251,7 @@ export function leaveRefusedRoom(
 export async function rejoinRefusedRoom(store: EditorStore): Promise<void> {
   setRefused(store, false)
   try {
-    await restartCloudRoom(store)
+    await restartCloudRoom(store, { rereads: true })
   } finally {
     if (!roomForStore(store) && getTabForStore(store)) setRefused(store, true)
   }
@@ -402,16 +278,64 @@ function roomlessDocument(store: EditorStore) {
   return binding && isCloudBinding(binding) && !settled ? binding : null
 }
 
+/** How a tab comes to its room. */
+interface RoomEntry {
+  /** A wait the caller began already, which joining ends. */
+  begun?: RoomWait
+  /** Whether the tab's room just ended, so the tab may show an older version until it is in one. */
+  moving?: boolean
+  /** Reads the document again whatever the ticket says. */
+  rereads?: boolean
+}
+
+/** Opens the room `ticket` is for, as whoever is signed in to `target`'s server. */
+function openTicketRoom(
+  { store, binding, nextTicket, wait }: RoomApproach,
+  { client, server }: NonNullable<ReturnType<typeof cloudShareTarget>>,
+  ticket: CollaborationTicket,
+  serverURL: string
+): ReturnType<typeof openCloudDocumentRoom> {
+  // One that fails tries again by itself.
+  const restart = () => void restartCloudRoom(store).catch(() => undefined)
+  const account = cloudConnection(server.id).account
+  joinedAs.set(store, { serverId: server.id, accountId: account?.id ?? null })
+  return openCloudDocumentRoom(store, {
+    // The account as the connection knows it now, so a new name reaches the room.
+    identity: account
+      ? accountRoomIdentity(() => cloudConnection(server.id).account ?? account)
+      : undefined,
+    roomId: ticket.roomId,
+    transport: cloudTicketRelayJoin(serverURL, ticket, nextTicket, {
+      onRestored: restart,
+      onRefused: () => leaveRefusedRoom(store, { permission: ticket.permission, canSave: true })
+    }),
+    permission: ticket.permission,
+    readOnly: ticket.readOnly,
+    images: cloudRoomImages({
+      client,
+      documentId: binding.documentId,
+      canStore: ticket.permission === 'edit',
+      objectFetch: storageFetch
+    }),
+    roomIsCurrent: async () => (await nextTicket()).roomId === ticket.roomId,
+    onRestored: restart,
+    wait
+  })
+}
+
 /**
  * Joins a Cloud document's room on its server's relay, when the server runs one. Edits reach
  * everyone in the room as they happen; an empty room takes this tab's document once the relay
  * has answered; a viewer's tab is read-only. The tab's edits wait from before the ticket is asked
  * for until the room says what it holds, once for each document the tab shows: a later try to
  * join, as after a ticket that failed, leaves someone at work alone. While the server can't be
- * asked, edits go on and are held for the room. `begun` is a wait the caller began already, which
- * this ends.
+ * asked, edits go on and are held for the room. A tab whose document moved on to a newer version
+ * reads that before it joins, and takes no edits meanwhile.
  */
-export async function startCloudRoom(store: EditorStore, begun?: RoomWait): Promise<void> {
+export async function startCloudRoom(
+  store: EditorStore,
+  { begun, moving = false, rereads = false }: RoomEntry = {}
+): Promise<void> {
   const binding = roomlessDocument(store)
   const target = binding && cloudShareTarget(binding)
   if (!binding || !target?.discovery.capabilities.collaboration) {
@@ -422,75 +346,75 @@ export async function startCloudRoom(store: EditorStore, begun?: RoomWait): Prom
   }
   starting.add(store)
   beginHoldingEdits(store)
-  let wait = begun
   let opened = false
   // A tab that closes while its document is on the way stops waiting for it.
   const closed = new AbortController()
   const stopWatching = watch(allTabs, () => {
     if (!getTabForStore(store)) closed.abort()
   })
+  const nextTicket = () => target.client.getCollaborationTicket(binding.documentId)
+  const approach: RoomApproach = {
+    store,
+    binding,
+    nextTicket,
+    current: () => store.getStorageBinding() === binding && getTabForStore(store) !== undefined,
+    closed: closed.signal,
+    rereads,
+    wait: begun
+  }
   try {
-    wait = await waitForTicket(store, binding.documentId, begun)
-    // A new document's room opens once its first upload has created it on the server.
-    const first = await onceOnServer(
-      binding.documentId,
-      () => target.client.getCollaborationTicket(binding.documentId),
-      closed.signal
-    )
-    // The document may have moved, or its tab closed, while the ticket was on its way.
-    const current = store.getStorageBinding() === binding && getTabForStore(store)
-    if (first.provider !== 'relay' || !first.serverURL || !current) {
+    // After a restore the room gets its time once the newer version is in, not before.
+    if (!moving) approach.wait = await waitForTicket(store, binding.documentId, begun)
+    const first = await ticketToJoin(approach)
+    if (!first?.serverURL) {
       dropHeldEdits(store)
       return
     }
-    const nextTicket = () => target.client.getCollaborationTicket(binding.documentId)
-    const restart = () => void restartCloudRoom(store)
-    const account = cloudConnection(target.server.id).account
-    joinedAs.set(store, { serverId: target.server.id, accountId: account?.id ?? null })
-    const room = openCloudDocumentRoom(store, {
-      // The account as the connection knows it now, so a new name reaches the room.
-      identity: account
-        ? accountRoomIdentity(() => cloudConnection(target.server.id).account ?? account)
-        : undefined,
-      roomId: first.roomId,
-      transport: cloudTicketRelayJoin(first.serverURL, first, nextTicket, {
-        onRestored: restart,
-        onRefused: () => leaveRefusedRoom(store, { permission: first.permission, canSave: true })
-      }),
-      permission: first.permission,
-      readOnly: first.readOnly,
-      images: cloudRoomImages({
-        client: target.client,
-        documentId: binding.documentId,
-        canStore: first.permission === 'edit',
-        objectFetch: storageFetch
-      }),
-      roomIsCurrent: async () => (await nextTicket()).roomId === first.roomId,
-      onRestored: restart,
-      wait
-    })
+    approach.wait?.startClock()
+    const room = openTicketRoom(approach, target, first, first.serverURL)
     opened = true
     stopWithTab(store, room)
+    stopJoiningLater(store)
+    // Not waited for: a restore at this moment has to find the tab in its room, not on its way.
+    void rememberRoom(store, binding.documentId, first.roomEpoch, room.session).catch(
+      (error: unknown) => console.warn('[Cloud] Recording the document’s room failed:', error)
+    )
+  } catch (error) {
+    joinLater(store, { moving, rereads: approach.rereads }, error, (entry) =>
+      startCloudRoom(store, entry)
+    )
+    throw error
   } finally {
     stopWatching()
     starting.delete(store)
     // Without a room the tab edits on its own, and a later join takes what it held till then.
-    if (!opened) wait?.end()
+    if (!opened) approach.wait?.end()
   }
 }
 
 /**
  * Gets the document of `store` onto its server as the tab shows it: through the room's saver
- * while the tab is in a room, or by uploading it itself. Whether it got there.
+ * while the tab is in a room, or by uploading it itself. Whether it got there. The room hears that
+ * the tab's own edits are saved from this tab, since the saver's word may come later.
  */
-export function uploadCloudDocument(store: EditorStore): Promise<boolean> {
-  return liveRooms.get(store)?.room.upload() ?? uploadStoredDocument(store)
+export async function uploadCloudDocument(store: EditorStore): Promise<boolean> {
+  const live = liveRooms.get(store)
+  if (!live) return uploadStoredDocument(store)
+  const saves = roomForStore(store)?.saves
+  const documentId = store.getStorageBinding()?.documentId
+  const clients = documentId ? shownDocument(store.graph, documentId)?.clients : undefined
+  const own = clients && saves?.counts(clients)
+  const uploaded = await live.room.upload()
+  if (uploaded && own) saves?.markSaved(own)
+  return uploaded
 }
 
 const restarting = new WeakSet<EditorStore>()
 
 /** Takes the tab out of its room, leaving the document it shows as it is. */
 export function leaveCloudRoom(store: EditorStore): void {
+  // While the room can still say which of the tab's edits are saved.
+  leaveShownRoom(store.graph)
   const live = liveRooms.get(store)
   live?.stopWatching()
   live?.room.stop()
@@ -511,7 +435,7 @@ async function rejoinCloudRoom(store: EditorStore): Promise<void> {
   restarting.add(store)
   try {
     leaveCloudRoom(store)
-    await startCloudRoom(store, wait)
+    await startCloudRoom(store, { begun: wait })
   } finally {
     restarting.delete(store)
   }
@@ -543,34 +467,27 @@ function accountChanged(store: EditorStore): boolean {
 }
 
 /**
- * Moves a tab to its document's new room after the document was restored to a version: the old
- * room's edits are left behind, the tab shows the restored document, and it joins again.
+ * Moves a tab on after its room ended: to its document's new room, showing the version it was
+ * restored to, or back into the same one with the access the tab has now. The old room's edits are
+ * left behind with it, except the tab's own that no version holds, which go to a copy. `rereads`
+ * shows the document as the server holds it in either case.
  */
-export async function restartCloudRoom(store: EditorStore): Promise<void> {
+export async function restartCloudRoom(
+  store: EditorStore,
+  { rereads = false }: Pick<RoomEntry, 'rereads'> = {}
+): Promise<void> {
   const binding = store.getStorageBinding()
   if (!binding || restarting.has(store)) return
-  const wait = awaitRoom(store, { restored: true })
+  const begun = awaitRoom(store)
   const viewing = cloudRoomPermissions.value.get(store) === 'view'
   restarting.add(store)
-  // From when the restored document is in: showing it waits for a canvas, and a tab nobody looks
-  // at may have none for long, while agents wait to edit.
-  const { off: stopListening } = onTabDocumentReplaced((replaced) => {
-    if (replaced === store) wait.startClock()
-  })
   try {
     leaveCloudRoom(store)
     // Until the new room says otherwise, whoever may only view still may only view.
     if (viewing) store.setReadOnly(true)
-    // The tab shows what it downloaded: another tab of the document may still write the local copy.
-    await reloadStorageDocumentInTab(store, await adoptStoredVersion(binding.documentId))
-    // The restore is in the history now; the old room closed before it could say so.
-    versionsChanged(store)
-    await startCloudRoom(store, wait)
-  } catch (error) {
-    wait.end()
-    throw error
+    const known = shownDocument(store.graph, binding.documentId) !== null
+    await startCloudRoom(store, { begun, moving: true, rereads: rereads || !known })
   } finally {
-    stopListening()
     restarting.delete(store)
   }
 }

@@ -8,10 +8,11 @@ type Recording = ReturnType<typeof holdEdits>
 /** What is recorded of each document until a room of its own answers. */
 const begun = new WeakMap<EditorStore, { graph: SceneGraph; stop: Recording }>()
 
-/** Ends a recording no room will take over, dropping what it holds. */
-export function dropHeldEdits(store: EditorStore): void {
-  begun.get(store)?.stop()
+/** Ends a recording no room will take over, dropping what it holds. Whether it held an edit. */
+export function dropHeldEdits(store: EditorStore): boolean {
+  const held = begun.get(store)?.stop() ?? null
   begun.delete(store)
+  return held !== null
 }
 
 /**
