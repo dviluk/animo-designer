@@ -632,6 +632,8 @@ secrets.
     saves for the room can't tell, so it keeps the other's file in a copy although those changes reach the design too.
   - A window whose connection died takes up to 40 seconds to notice. What it saves in that time counts as in the room,
     so no copy is made of it if the window closes at once and the design is restored before it opens again.
+  - A restore made without a window, through the server's API, uploads nothing first: it drops what only the room held,
+    when the window that made it was closed before its upload.
   - What someone changed without a connection stays on their device, in a tab, when they were made a viewer meanwhile.
   - A window can read the design once more than it had to, when someone saves between its download and its ticket.
   - Edits this device had saved without a connection, and a window read again before it was in the room, go to a copy

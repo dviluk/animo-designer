@@ -17,6 +17,7 @@ import { roomForStore } from '@/app/collab/rooms'
 import { areEditsPaused } from '@/app/editor/edit-pause'
 import type { EditorStore } from '@/app/editor/session'
 import { toast } from '@/app/shell/ui'
+import { rememberShown } from '@/app/storage/shown'
 
 import { useAutomationHandlerGlobals } from '#tests/helpers/automation/handlers'
 import { cleanups, runCleanups } from '#tests/helpers/collab/cloud'
@@ -290,11 +291,12 @@ describe('what a window changed while it had no connection', () => {
   })
 
   test.each([
-    ['', false],
-    [', also after both followed the design back', true]
+    ['', { restored: false, knowsFile: true }],
+    [', also after both followed the design back', { restored: true, knowsFile: true }],
+    [', also when the one left knows no file of its own', { restored: false, knowsFile: false }]
   ])(
     'goes to a copy when the window closed, never over a version saved since%s',
-    async (_, restored) => {
+    async (_, { restored, knowsFile }) => {
       const served = await design()
       const [closing, window] = [await served.open(), await served.openAnother()]
       const stopWatching = watchCloudRooms()
@@ -310,6 +312,8 @@ describe('what a window changed while it had no connection', () => {
       rename(closing, 'Closed')
       await closing.saveFigFile()
       await served.close(closing)
+      // As when the closed window saved while this one was putting a newer version on the device.
+      if (!knowsFile) rememberShown(window.graph, served.documentId, { local: null })
       served.saveElsewhere(served.approved)
 
       await served.signIn()

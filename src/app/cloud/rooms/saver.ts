@@ -44,8 +44,8 @@ async function newestRevision(store: EditorStore): Promise<string | null> {
 
 /** Whether the file on this device is one another window left, which this one never read. */
 function isAnotherWindows(store: EditorStore, { id, revision }: LocalCanvasMeta): boolean {
-  const local = shownDocument(store.graph, id)?.local ?? null
-  return local !== null && local !== revision
+  const shown = shownDocument(store.graph, id)
+  return shown !== null && shown.local !== revision
 }
 
 /**
@@ -58,9 +58,9 @@ function isAnotherWindows(store: EditorStore, { id, revision }: LocalCanvasMeta)
 async function replaceQueuedFile(store: EditorStore, documentId: string): Promise<void> {
   const meta = await getLocalCanvasStore().getMeta(documentId)
   const shown = shownDocument(store.graph, documentId)
-  if (!meta?.hasFig || meta.syncStatus === 'synced' || (shown?.local ?? null) === null) return
+  if (!meta?.hasFig || meta.syncStatus === 'synced' || !shown) return
   const roomHasEdits =
-    meta.editsIn === 'room' || (meta.editsIn === 'room-copy' && meta.roomEpoch === shown?.roomEpoch)
+    meta.editsIn === 'room' || (meta.editsIn === 'room-copy' && meta.roomEpoch === shown.roomEpoch)
   const binding = store.getStorageBinding()
   if (binding && !roomHasEdits && isAnotherWindows(store, meta)) {
     await keepDeviceFile(binding, store.state.documentName, meta)
@@ -86,6 +86,14 @@ export function followSaver(
 ): () => boolean {
   let saving: boolean | null = null
   const documentId = () => store.getStorageBinding()?.documentId ?? null
+  /**
+   * Whether this tab still saves for the room, asked after every wait on the server: a tab that
+   * left meanwhile, as by signing out or closing, does nothing more for it.
+   */
+  const stillSaves = async () => (await roomIsCurrent()) && saving === true
+  onScopeDispose(() => {
+    saving = null
+  })
 
   async function decide() {
     const saver = electCloudSaver(session.presence(), { clientId: session.clientId, canSave })
@@ -107,7 +115,7 @@ export function followSaver(
     await replaceQueuedFile(store, id)
     const newest = await newestRevision(store).catch(() => null)
     // Asked after the revision was, so one a restore made meanwhile is never built on.
-    if (!(await roomIsCurrent())) return
+    if (!(await stillSaves())) return
     if (newest) await getLocalCanvasStore().updateMeta(id, { remoteRevision: newest })
     // Only a stored document saves without asking where; the room never adds a file prompt.
     if (store.getStorageBinding() && store.hasUnsavedChanges()) await store.saveFigFile()
@@ -128,7 +136,7 @@ export function followSaver(
   async function settleConflict(id: string) {
     if (!saving || !session.settled.value) return
     const meta = await getLocalCanvasStore().getMeta(id)
-    if (meta?.syncStatus !== 'conflict' || !(await roomIsCurrent())) return
+    if (meta?.syncStatus !== 'conflict' || !(await stillSaves())) return
     if (isAnotherWindows(store, meta)) return catchUpWithServer(id)
     await replaceStoredVersion(id)
     await kickSyncEngine()
