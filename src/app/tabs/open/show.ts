@@ -7,6 +7,7 @@ import { nextShownFrame } from '@open-pencil/vue/shared/frame'
 import { applyImportedDocument } from '@/app/document/io/imported-document'
 import type { EditorPreparationHandle as DocumentLoadSession } from '@/app/editor/preparation/types'
 import type { EditorStore } from '@/app/editor/session'
+import { showsStandIn } from '@/app/editor/stand-in'
 import { rememberedDocumentView } from '@/app/recent-files'
 import {
   activeTab,
@@ -36,6 +37,7 @@ export function reusableTabStore(): OpeningTab {
     current.store.state.documentName === 'Untitled' &&
     !current.store.undo.canUndo &&
     !current.store.hasUnsavedChanges() &&
+    !showsStandIn(current.store) &&
     current.store.getStorageBinding() === null &&
     source?.path === null &&
     source.handle === null

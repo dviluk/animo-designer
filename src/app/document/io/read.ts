@@ -14,6 +14,7 @@ import { captureReloadState, restoreReloadState } from '@/app/document/io/reload
 import { readFileModified } from '@/app/document/io/source/modified'
 import type { NamedDocumentState, OpenFileOptions } from '@/app/document/io/state'
 import type { EditorPreparationController } from '@/app/editor/preparation/controller'
+import { showsStandIn } from '@/app/editor/stand-in'
 import { notificationMessages } from '@/app/i18n/notifications'
 import { toast } from '@/app/shell/ui'
 
@@ -125,7 +126,7 @@ export function createReloadActions({
   }
 
   async function reloadFromDisk() {
-    if (hasUnsavedChanges()) {
+    if (hasUnsavedChanges() || showsStandIn(editor)) {
       offerReload()
       return
     }

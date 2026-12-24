@@ -13,6 +13,7 @@ import { randomHex } from '@open-pencil/std/random'
 
 import { useCollabIdentity } from '@/app/collab/identity'
 import type { EditorStore } from '@/app/editor/session'
+import { documentOf } from '@/app/editor/stand-in'
 import { storageFetch } from '@/app/integrations/storage/s3/fetch'
 import { rememberShown, shownDocument } from '@/app/storage/shown'
 import {
@@ -218,7 +219,7 @@ async function joinShareRoom(tab: ShareTab, begun: RoomWait): Promise<void> {
   const nextTicket = () => client.getSharedCollaborationTicket(link.shareId, input)
   /** Whether the document moved on to a version the tab doesn't show, whose room `ticket` opens. */
   const isBehind = ({ roomEpoch }: CollaborationTicket) =>
-    shownDocument(store.graph, documentId)?.roomEpoch !== roomEpoch
+    shownDocument(documentOf(store), documentId)?.roomEpoch !== roomEpoch
   let first: CollaborationTicket
   try {
     first = await nextTicket()
@@ -236,7 +237,7 @@ async function joinShareRoom(tab: ShareTab, begun: RoomWait): Promise<void> {
     store.setReadOnly(true)
     if (isTurnedAway(error)) return leaveShutOut(store, documentId)
     // Only this tab has them until it is in a room again, so closing it asks.
-    if (shownDocument(store.graph, documentId)?.leftUnsaved) store.markDocumentChanged()
+    if (shownDocument(documentOf(store), documentId)?.leftUnsaved) store.markDocumentChanged()
     joinLater(store, { moving: true, rereads: false }, error, async () => {
       if (current()) await joinShareRoom(tab, awaitRoom(store))
     })

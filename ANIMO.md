@@ -621,15 +621,26 @@ secrets.
     put the design it began from back as it closed, or as another layer was selected: after a restore, that was the
     older version. Now the design is back before the window leaves its room or takes what one holds, so what was drawn
     in it goes to the room, or to a copy as above. A preview that isn't shown any more puts nothing back, and one that
-    is ready after a restore doesn't show over the restored version. A new design saved for the first time during a
-    preview keeps the preview's page, as closing the panel does.
+    is ready after a restore doesn't show over the restored version.
+  - **The design goes on under that preview.** Upstream's room and saves take whatever the window shows for the design.
+    So what others drew meanwhile went into the preview and was gone from that window's design as it closed, and the
+    window's next edit of such a layer could write the older one back over it. A save, an autosave and a named version
+    held the preview. Now all of them take the design under it, the page it was on and its own history. What is changed
+    in the preview itself reaches nobody until the panel closes and keeps it, as one step. A window that only previewed
+    counts as saved, unless it wasn't before or others drew meanwhile. A new design saved for the first time meanwhile is
+    stored without the preview, and keeps it as such a step once its first room opens.
+  - **Closing a design asks about its preview.** No save holds it, so closing the tab, quitting, or an app that closes
+    the design asks, also where the design is saved or its room keeps it: Save makes the preview part of it, as closing
+    the panel does. A file changed on disk isn't read over it unasked, a file opened meanwhile gets its own tab, and a
+    page that frames the editor hears of the preview as of an edit.
 - **The limits:**
   - HTML/CSS shown as a window leaves its room or joins one isn't in the design, nor in the copy. Its code stays in the
     panel, which still says it is shown, until another layer is selected; typing in it shows it again.
+  - A new design whose first upload landed, but whose window can't get into its room yet, takes a preview for its own
+    all the same. When somebody else opened that design meanwhile and drew in it, the kept preview replaces the pages
+    they drew on, up to the minute their window hadn't saved yet. Undoing it brings back what this window had.
   - Design JSX in the panel can still write older values over a restored version: its Reset, when nothing was selected
     and no preview had worked yet, and the layer changes kept while its code had an error. Each is one undo step.
-  - A window that showed HTML/CSS counts as edited, so a restore can put the version it had in a copy though nothing was
-    drawn in it. Marking it saved isn't safe while a save made during a preview stores the preview, as upstream's does.
   - A server from before this change names no revision. A window that never was in a room of the design then joins as
     before; one that was goes by the room.
   - Taking back someone's access, or a link, moved a design to a new room as well, without ending the old one, so what
@@ -661,9 +672,14 @@ secrets.
     `src/app/tabs/open/unsaved.ts` (new), and six texts in every language (`cloud/editor`);
   - the restore: `src/app/cloud/versions/actions.ts` and `CloudVersionHistory.vue`;
   - the code panel: `stand-in.ts` (new) and `edit-pause.ts` in `src/app/editor/`, `src/app/code/dom-preview.ts`, and the
-    room files above, which ask `stand-in.ts` for the design.
+    room files above, which ask `stand-in.ts` for the design. So do `src/app/collab/editor.ts`, for what others draw,
+    and `changes.ts` and `source/actions.ts` in `src/app/document/io/` with `src/app/document/recovery/cover.ts`, for
+    saves. `close/controller.ts`, `io/read.ts` and `io/embedder.ts` in `src/app/document/`, `src/app/tabs/open/show.ts`
+    and `src/app/automation/bridge/file-handlers.ts` ask whether a preview is shown before a design is given up.
+    `variables/actions.ts` in `packages/core/src/editor/` lays out the variables' layers of a design not shown.
 - **The tests:** `tests/integration/collab/cloud/newer-version.test.ts` with `tests/helpers/collab/design-server.ts`
-  (both new), `code-preview.test.ts` beside it and `tests/app/code/dom-preview.test.ts` with
+  (both new), `code-preview.test.ts` beside it, `tests/app/document/close/preview.test.ts` and
+  `tests/app/code/dom-preview.test.ts` with
   `tests/helpers/code-preview.ts` (all new), cases in `share-link.test.ts` and `waiting.test.ts`,
   `tests/app/storage/local-store.test.ts`, `packages/collab/tests/saves.test.ts`, `collaboration/service.test.ts` and
   `documents/versions.test.ts` in `packages/cloud/tests/integration/server/`, and

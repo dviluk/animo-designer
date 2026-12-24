@@ -3,11 +3,13 @@ import { describe, expect, test } from 'bun:test'
 import { ref } from 'vue'
 
 import { connectOpenPencil } from '@open-pencil/embed'
+import { SceneGraph } from '@open-pencil/scene-graph'
 import { createDeferred } from '@open-pencil/std/async'
 import { FakeWindow, pair, settle } from '@open-pencil/test-support/embed/windows'
 
 import { startEmbedderBridge, type EmbeddedDocument } from '@/app/document/io/embedder'
 import type { DocumentKeeper } from '@/app/document/io/types'
+import { coverDocument, uncoverDocument } from '@/app/editor/stand-in'
 
 const PAGE = 'https://host.example'
 const APP = 'https://design.example'
@@ -34,7 +36,9 @@ async function harness({
   const edited = ref(false)
   const opened: string[] = []
   let keeper: DocumentKeeper | null = null
+  const graph = new SceneGraph()
   const document: EmbeddedDocument = {
+    graph,
     state: { documentName: 'Design', documentKind: 'design' },
     hasUnsavedChanges: () => edited.value,
     saveFigFileCopy: async (write) => {
@@ -56,7 +60,7 @@ async function harness({
     isOpen: () => tabOpen
   })
   const page = await connecting
-  return { page, edited, opened, kept, keeper: () => keeper, stop, appWindow }
+  return { page, edited, opened, kept, keeper: () => keeper, stop, appWindow, graph }
 }
 
 describe('startEmbedderBridge', () => {
@@ -77,6 +81,27 @@ describe('startEmbedderBridge', () => {
     await keeper()?.keep(new File(['saved'], 'design.fig'))
     expect(await kept[0]?.text()).toBe('saved')
     expect(edits).toEqual([true])
+  })
+
+  test('tells the page of a preview, which is in no file, as of an edit', async () => {
+    const { page, graph } = await harness()
+    const edits: boolean[] = []
+    page.on('edited', (event) => edits.push(event.edited))
+    await page.open(new File(['abcd'], 'design.fig'))
+
+    const nothing = () => undefined
+    const pageId = graph.getPages()[0].id
+    coverDocument(new SceneGraph(), {
+      document: graph,
+      pageId,
+      newestStep: undefined,
+      putBack: nothing,
+      keep: nothing
+    })
+    await settle()
+    uncoverDocument(graph)
+    await settle()
+    expect(edits).toEqual([true, false])
   })
 
   test('leaves saving to the document when the page keeps nothing', async () => {

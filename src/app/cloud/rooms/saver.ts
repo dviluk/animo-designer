@@ -7,6 +7,7 @@ import { minOf } from '@open-pencil/std/arrays'
 
 import type { RoomSession } from '@/app/collab/session'
 import type { EditorStore } from '@/app/editor/session'
+import { documentOf } from '@/app/editor/stand-in'
 import { createStorageAdapter } from '@/app/integrations/storage'
 import { getLocalCanvasStore, type LocalCanvasMeta } from '@/app/storage/local-store'
 import { shownDocument } from '@/app/storage/shown'
@@ -44,7 +45,7 @@ async function newestRevision(store: EditorStore): Promise<string | null> {
 
 /** Whether the file on this device is one another window left, which this one never read. */
 function isAnotherWindows(store: EditorStore, { id, revision }: LocalCanvasMeta): boolean {
-  const shown = shownDocument(store.graph, id)
+  const shown = shownDocument(documentOf(store), id)
   return shown !== null && shown.local !== revision
 }
 
@@ -57,7 +58,7 @@ function isAnotherWindows(store: EditorStore, { id, revision }: LocalCanvasMeta)
  */
 async function replaceQueuedFile(store: EditorStore, documentId: string): Promise<void> {
   const meta = await getLocalCanvasStore().getMeta(documentId)
-  const shown = shownDocument(store.graph, documentId)
+  const shown = shownDocument(documentOf(store), documentId)
   if (!meta?.hasFig || meta.syncStatus === 'synced' || !shown) return
   const roomHasEdits =
     meta.editsIn === 'room' || (meta.editsIn !== undefined && meta.roomEpoch === shown.roomEpoch)

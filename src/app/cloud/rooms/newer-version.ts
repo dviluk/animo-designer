@@ -5,6 +5,7 @@ import { anySignal, DEADLINE_MS } from '@open-pencil/std/timing'
 import { beginHoldingEdits, dropHeldEdits } from '@/app/collab/held-edits'
 import type { RoomSession } from '@/app/collab/session'
 import type { EditorStore } from '@/app/editor/session'
+import { documentOf } from '@/app/editor/stand-in'
 import { createStorageAdapter } from '@/app/integrations/storage'
 import type {
   StorageDocumentBinding,
@@ -45,7 +46,7 @@ export async function isBehind(
   newest: NewestVersion,
   signal: AbortSignal
 ): Promise<boolean> {
-  const shown = shownDocument(store.graph, documentId)
+  const shown = shownDocument(documentOf(store), documentId)
   if (!shown) return false
   // A design that was never on the server has no room yet that holds anything else.
   if (shown.readUnsent && shown.revision !== null) return true
@@ -109,7 +110,7 @@ export async function keepWindowChanges(
   // What was edited outside a room was recorded for the next one, which has another document. In a
   // window that was in none, whatever is unsaved is its own.
   const held = dropHeldEdits(store)
-  const shown = rememberShown(store.graph, documentId, {})
+  const shown = rememberShown(documentOf(store), documentId, {})
   if (held || (shown.clients.size === 0 && store.hasUnsavedChanges())) shown.leftUnsaved = true
   beginHoldingEdits(store)
   if (!unsent && !shown.leftUnsaved && !shown.readUnsent) return false
@@ -121,7 +122,7 @@ export async function keepWindowChanges(
     access
   })
   // Should the newer version still fail to show, the next try makes no second copy.
-  rememberShown(store.graph, documentId, {
+  rememberShown(documentOf(store), documentId, {
     leftUnsaved: false,
     leftUnsent: false,
     readUnsent: false
@@ -164,7 +165,11 @@ export async function keepFileLeftHere(
   access: UnsavedChanges['access']
 ): Promise<void> {
   const meta = await getLocalCanvasStore().getMeta(documentId)
-  if (!meta || !isUnsent(meta) || meta.revision === shownDocument(store.graph, documentId)?.local)
+  if (
+    !meta ||
+    !isUnsent(meta) ||
+    meta.revision === shownDocument(documentOf(store), documentId)?.local
+  )
     return
   await keepDeviceFile(null, store.state.documentName, meta, access)
 }
@@ -175,7 +180,7 @@ export async function keepFileLeftHere(
  */
 export async function countUnsentFile(store: EditorStore, documentId: string): Promise<void> {
   const meta = await getLocalCanvasStore().getMeta(documentId)
-  const shown = shownDocument(store.graph, documentId)
+  const shown = shownDocument(documentOf(store), documentId)
   if (shown && readUnsentFile(shown, meta)) shown.leftUnsent = true
 }
 
@@ -189,12 +194,12 @@ export async function keepUnsentChanges(store: EditorStore, documentId: string):
   const stored = store.getStorageBinding() !== null
   await alone(documentId, async () => {
     const meta = stored ? await getLocalCanvasStore().getMeta(documentId) : null
-    const shown = rememberShown(store.graph, documentId, {})
+    const shown = rememberShown(documentOf(store), documentId, {})
     if (dropHeldEdits(store) || shown.leftUnsent || readUnsentFile(shown, meta)) {
       // While the copy is made as well, which takes seconds for a large document.
       store.setReadOnly(true)
       // Until it is made, so a try that fails leaves them for the next one.
-      rememberShown(store.graph, documentId, { leftUnsaved: true, leftUnsent: true })
+      rememberShown(documentOf(store), documentId, { leftUnsaved: true, leftUnsent: true })
       await keepWindowChanges(store, null, {
         documentId,
         name: store.state.documentName,
@@ -220,11 +225,11 @@ async function keepUnsavedChanges(
   const { documentId } = binding
   const meta = await getLocalCanvasStore().getMeta(documentId)
   const onlyOnDevice = meta !== null && isOnlyCopy(meta)
-  const local = shownDocument(store.graph, documentId)?.local ?? null
+  const local = shownDocument(documentOf(store), documentId)?.local ?? null
   const showsDevice = meta?.revision === local
   // Another window that read the same file kept its edits already.
   if (local !== null && meta?.copiedRevision === local) {
-    rememberShown(store.graph, documentId, { readUnsent: false })
+    rememberShown(documentOf(store), documentId, { readUnsent: false })
   }
   await keepWindowChanges(store, binding, {
     documentId,
@@ -249,7 +254,7 @@ async function adopt(
 ): Promise<number | null> {
   const { documentId } = binding
   const meta = await getLocalCanvasStore().getMeta(documentId)
-  const showsDevice = meta?.revision === shownDocument(store.graph, documentId)?.local
+  const showsDevice = meta?.revision === shownDocument(documentOf(store), documentId)?.local
   if (!showsDevice && meta?.roomEpoch === content.roomEpoch) {
     const same = meta.syncStatus === 'synced' && meta.remoteRevision === content.revision
     return same ? meta.revision : null
@@ -322,10 +327,14 @@ export async function rememberRoom(
   roomEpoch: number,
   session: RoomSession
 ): Promise<void> {
-  const { clients, leftUnsaved, leftUnsent, local } = rememberShown(store.graph, documentId, {})
+  const { clients, leftUnsaved, leftUnsent, local } = rememberShown(
+    documentOf(store),
+    documentId,
+    {}
+  )
   const unsaved = () => session.saves.unsaved(clients)
   const unsent = followUnsent(session, clients, leftUnsent)
-  enterShownRoom(store.graph, documentId, {
+  enterShownRoom(documentOf(store), documentId, {
     roomEpoch,
     client: String(session.clientId),
     room: {

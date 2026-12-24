@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
+import * as figModule from '@open-pencil/core/io/formats/fig'
 import { SceneGraph } from '@open-pencil/scene-graph'
 
 import {
@@ -13,6 +14,7 @@ import { pauseEdits } from '@/app/editor/edit-pause'
 import { createEditorStore, type EditorStore } from '@/app/editor/session'
 
 import { stubHTMLImporter } from '#tests/helpers/code-preview'
+import { showPage } from '#tests/helpers/collab/component-tabs'
 
 let store: EditorStore
 
@@ -57,6 +59,122 @@ test('a preview after a pause starts from what was drawn since', async () => {
   resetDOMCodePreview(store, session)
   expect(pageName()).toBe('Drawn since')
   expect(undoSteps()).toBe(1)
+})
+
+describe('a document that is only previewed', () => {
+  const counted = async () => {
+    await Promise.resolve()
+    return store.hasUnsavedChanges()
+  }
+
+  test('counts as saved, during the preview and after it', async () => {
+    renamePage('Drawn')
+    store.markDocumentSaved()
+    const session = createDOMCodeSession(store)
+    await preview(session)
+    store.updateNodeWithUndo(store.state.currentPageId, { name: 'Code preview' })
+    store.graph.createNode('FRAME', store.state.currentPageId)
+    await preview(session)
+    expect(await counted()).toBe(false)
+    resetDOMCodePreview(store, session)
+    expect(await counted()).toBe(false)
+
+    store.undoAction()
+    expect(await counted()).toBe(true)
+  })
+
+  test('counts as unsaved where it was, until it is saved', async () => {
+    renamePage('Drawn')
+    const session = createDOMCodeSession(store)
+    await preview(session)
+    expect(await counted()).toBe(true)
+    store.markDocumentSaved()
+    resetDOMCodePreview(store, session)
+    expect(await counted()).toBe(false)
+  })
+
+  test('counts as changed by what others draw in it meanwhile', async () => {
+    store.markDocumentSaved()
+    const { graph } = store
+    const session = createDOMCodeSession(store)
+    await preview(session)
+    graph.createNode('FRAME', graph.getPages()[0].id)
+    expect(await counted()).toBe(true)
+    resetDOMCodePreview(store, session)
+    expect(await counted()).toBe(true)
+  })
+
+  test('counts as changed once the preview is kept', async () => {
+    store.markDocumentSaved()
+    const session = createDOMCodeSession(store)
+    await preview(session)
+    commitDOMCodeSession(store, session)
+    expect(await counted()).toBe(true)
+  })
+})
+
+describe('a document that was previewed goes back to saved', () => {
+  /** Whether an edit made now and undone leaves it saved, as it would without the preview. */
+  async function undoneIsSaved() {
+    store.markDocumentSaved()
+    store.updateNodeWithUndo(store.graph.getPages()[0].id, { name: 'Drawn since' })
+    await Promise.resolve()
+    expect(store.hasUnsavedChanges()).toBe(true)
+    store.undoAction()
+    await Promise.resolve()
+    return !store.hasUnsavedChanges()
+  }
+
+  test('once the preview is closed', async () => {
+    const session = createDOMCodeSession(store)
+    await preview(session)
+    resetDOMCodePreview(store, session)
+    expect(await undoneIsSaved()).toBe(true)
+  })
+
+  test('once the preview is kept', async () => {
+    const session = createDOMCodeSession(store)
+    await preview(session)
+    commitDOMCodeSession(store, session)
+    expect(await undoneIsSaved()).toBe(true)
+  })
+})
+
+test('a save right after a preview is kept draws its picture from a page that is there', async () => {
+  const drawn: (string | undefined)[] = []
+  const { exportFigFile } = figModule
+  spyOn(figModule, 'exportFigFile').mockImplementation((graph, options) => {
+    drawn.push(graph.getNode(options?.pageId ?? '')?.name)
+    return exportFigFile(graph, options)
+  })
+  const session = createDOMCodeSession(store)
+  await preview(session)
+  commitDOMCodeSession(store, session)
+  await store.saveFigFileCopy(async () => undefined)
+  expect(drawn).toEqual(['Code preview'])
+})
+
+test('a library someone enabled during the preview is read once it is closed', async () => {
+  let read = 0
+  store.onEditorEvent('document:libraries-changed', () => read++)
+  const session = createDOMCodeSession(store)
+  await preview(session)
+  expect(read).toBe(0)
+  resetDOMCodePreview(store, session)
+  expect(read).toBe(1)
+})
+
+test('a document whose page someone deleted during the preview shows its first one', async () => {
+  const { graph } = store
+  const [first] = graph.getPages()
+  const { id } = graph.addPage('Second')
+  await showPage(store, 'Second')
+  const session = createDOMCodeSession(store)
+  await preview(session)
+  graph.deleteNode(id)
+  resetDOMCodePreview(store, session)
+  expect(store.graph).toBe(graph)
+  expect(store.state.currentPageId).toBe(first.id)
 })
 
 describe('a preview that is ready during a pause', () => {

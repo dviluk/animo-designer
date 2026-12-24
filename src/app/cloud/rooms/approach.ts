@@ -3,7 +3,7 @@ import type { CollaborationTicket } from '@open-pencil/cloud/contract'
 import { BACKOFF, backoffDelay } from '@open-pencil/std/timing'
 
 import type { EditorStore } from '@/app/editor/session'
-import { showDocument } from '@/app/editor/stand-in'
+import { documentOf, showDocument } from '@/app/editor/stand-in'
 import type { StorageDocumentBinding } from '@/app/integrations/storage/types'
 import { shownDocument } from '@/app/storage/shown'
 import { getTabForStore } from '@/app/tabs'
@@ -78,7 +78,7 @@ function saveOnItsOwn(
   documentId: string,
   ticket: CollaborationTicket | undefined
 ): void {
-  const leftUnsaved = shownDocument(store.graph, documentId)?.leftUnsaved === true
+  const leftUnsaved = shownDocument(documentOf(store), documentId)?.leftUnsaved === true
   if (ticket ? ticket.permission !== 'edit' : !leftUnsaved) return
   store.state.autosaveEnabled = true
   if (leftUnsaved) store.markDocumentChanged()

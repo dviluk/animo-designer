@@ -13,6 +13,7 @@ import {
 import { resolveBrowserFileURL } from '@/app/document/io/browser'
 import { documentPathFor } from '@/app/document/io/names'
 import type { EditorStore } from '@/app/editor/active-store'
+import { keepStandIn, showsStandIn } from '@/app/editor/stand-in'
 import { openBrowserFileFromURL } from '@/app/shell/menu/files'
 import { openFileFromPath } from '@/app/shell/menu/use'
 import { closeTab, createDocumentTabWith, getTabById } from '@/app/tabs'
@@ -137,11 +138,17 @@ export function createFileHandlers(files?: AutomationFiles) {
   }
 
   // Automation never opens the Save dialog: nobody may be there to answer it.
-  async function saveWithoutPrompt(store: AutomationTarget['store'], path?: string): Promise<void> {
+  async function saveWithoutPrompt(
+    store: AutomationTarget['store'],
+    path?: string,
+    { closing = false } = {}
+  ): Promise<void> {
     const name = store.state.documentName
     // close_document with unsaved "save" uses this too, so an existing file is checked the same way.
     assertAutomationSaveDestination(store, path || undefined)
     if (!path && !store.hasWritableSource()) throw unsavedDocumentError(store)
+    // A preview goes with the tab, so it is saved with it, once there is somewhere to save it.
+    if (closing) keepStandIn(store)
     if (path && files && !isTauri()) {
       await store.saveFigFileCopy((data) => writeThroughServer(files, path, data))
       return
@@ -161,14 +168,14 @@ export function createFileHandlers(files?: AutomationFiles) {
   async function handleCloseFile(target: AutomationTarget, args: unknown): Promise<unknown> {
     const { path, unsaved } = parseToolArgs('close_document', closeArgsSchema, args)
     const store = target.store
-    if (store.hasUnsavedChanges()) {
+    if (store.hasUnsavedChanges() || showsStandIn(store)) {
       if (unsaved === 'error') {
         throw new Error(
           `"${store.state.documentName}" has unsaved changes. ` +
             'Save or discard them: CLI --save or --discard, MCP unsaved "save" or "discard"'
         )
       }
-      if (unsaved === 'save') await saveWithoutPrompt(store, path)
+      if (unsaved === 'save') await saveWithoutPrompt(store, path, { closing: true })
     }
     await closeTab(target.documentId, unsaved === 'discard' ? 'discard' : 'save')
     return { ok: true, result: { closed: getTabById(target.documentId) === undefined } }

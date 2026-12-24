@@ -7,6 +7,7 @@ import { DEADLINE_MS, SECOND_MS } from '@open-pencil/std/timing'
 import { beginHoldingEdits } from '@/app/collab/held-edits'
 import { pauseEdits } from '@/app/editor/edit-pause'
 import type { EditorStore } from '@/app/editor/session'
+import { documentOf } from '@/app/editor/stand-in'
 import { getLocalCanvasStore } from '@/app/storage/local-store'
 import { onTabDocumentReplaced } from '@/app/tabs/open/show'
 
@@ -50,7 +51,8 @@ export interface RoomWait {
 const waited = new WeakMap<EditorStore, SceneGraph>()
 
 /** Whether the tab has waited for a room with the document it shows, whatever came of it. */
-export const hasAwaitedRoom = (store: EditorStore): boolean => waited.get(store) === store.graph
+export const hasAwaitedRoom = (store: EditorStore): boolean =>
+  waited.get(store) === documentOf(store)
 
 /** A tab nobody sees ticks as seldom as once a minute, so all the time between counts there. */
 const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
@@ -78,7 +80,7 @@ export function awaitRoom(
   // First, so an edit the pause ends stays with the room or document it was made in.
   const resume = pauseEdits(store)
   beginHoldingEdits(store)
-  waited.set(store, store.graph)
+  waited.set(store, documentOf(store))
   let clocked = false
   let limit = answerMs
   let elapsed = 0
@@ -113,7 +115,7 @@ export function awaitRoom(
       // which its room may have taken over: a second one would hold edits the room knows.
       if (!hasAwaitedRoom(store)) {
         beginHoldingEdits(store)
-        waited.set(store, store.graph)
+        waited.set(store, documentOf(store))
       }
       clocked = true
       elapsed = 0

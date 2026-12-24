@@ -1,7 +1,10 @@
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 
 import type { Editor } from '@open-pencil/core'
+import type { SceneGraph } from '@open-pencil/scene-graph'
 import type { HistoryChange } from '@open-pencil/scene-graph/undo'
+
+import { documentStep, documentUnder, showsStandIn } from '@/app/editor/stand-in'
 
 /**
  * Stands for the history of a save whose state was not captured, which history never returns
@@ -33,6 +36,9 @@ const EDITING_HISTORY_CHANGES: ReadonlySet<HistoryChange> = new Set([
  * as a collaborator's, is outside the history at once, even while an edit is open. An edit or batch that ends without one, rolled back, cancelled, or
  * changing nothing, undid what it changed, so the document is as the history says once no other
  * edit is still open.
+ *
+ * While a preview stands in the document's place, what changes in the preview is no change of the
+ * document, and the document is as unsaved as it was, but for what its room brings it meanwhile.
  */
 export function createDocumentChanges(editor: Editor) {
   const revision = ref(0)
@@ -55,8 +61,12 @@ export function createDocumentChanges(editor: Editor) {
   let graphReplacementRevision = 0
   /** The last change typed into text being edited, which only the text edit's own step settles. */
   let typingRevision = 0
+  /** What the editor shows: the document, or what stands in its place. */
+  const shown = shallowRef(editor.graph)
+  /** The id of the document's newest step. */
+  const newestStep = () => documentStep({ graph: shown.value, undo: editor.undo })
   /** The id of the newest step when the document was saved, by which a copy finds it too. */
-  let savedHistory: string | undefined = editor.undo.peekUndo()?.id
+  let savedHistory: string | undefined = newestStep()
   /**
    * The history at each captured revision, for a save that finishes after later edits, with how
    * many saves in progress hold it.
@@ -70,7 +80,7 @@ export function createDocumentChanges(editor: Editor) {
     if (outsideRevision > saved) return true
     if (typingRevision > Math.max(historyRevision, saved)) return true
     if (contentRevision > Math.max(historyRevision, discardRevision, saved)) return true
-    return editor.undo.peekUndo()?.id !== stepId
+    return newestStep() !== stepId
   }
 
   const dirty = computed(() => changedSince(savedRevision.value, savedHistory))
@@ -129,18 +139,52 @@ export function createDocumentChanges(editor: Editor) {
     revision.value++
     discardRevision = revision.value
   }
+  /** Leaves out what happens to a stand-in. */
+  const ofDocument =
+    <A extends unknown[]>(handler: (...args: A) => void) =>
+    (...args: A) => {
+      if (!showsStandIn(editor)) handler(...args)
+    }
+  /** Follows a document under its stand-in, which only its room changes. */
+  function followUnder(document: SceneGraph): () => void {
+    const changedUnder = () => {
+      if (document.isApplyingImportedState) return
+      editedAt.value = Date.now()
+      if (adopting === 0) changed()
+    }
+    return document.onNodeEvents({
+      created: changedUnder,
+      updated: () => {
+        if (document.isApplyingLayout) layoutRevision.value++
+        else changedUnder()
+      },
+      deleted: changedUnder,
+      reparented: changedUnder,
+      reordered: changedUnder
+    })
+  }
+  let stopFollowingUnder: (() => void) | undefined
+  const shownAnew = (graph: SceneGraph) => {
+    const document = documentUnder(graph)
+    const sameDocument = document === documentUnder(shown.value)
+    shown.value = graph
+    stopFollowingUnder?.()
+    // A document put back is still covered here, until its history is back too.
+    stopFollowingUnder = document === graph ? undefined : followUnder(document)
+    if (sameDocument) return
+    replaced()
+    graphReplacementRevision = revision.value
+  }
   const unsubscribers = [
-    editor.onEditorEvent('node:created', contentChanged),
-    editor.onEditorEvent('node:updated', updated),
-    editor.onEditorEvent('node:deleted', contentChanged),
-    editor.onEditorEvent('node:reparented', contentChanged),
-    editor.onEditorEvent('node:reordered', contentChanged),
-    editor.onEditorEvent('graph:replaced', () => {
-      replaced()
-      graphReplacementRevision = revision.value
-    }),
-    editor.onEditorEvent('history:changed', historyChanged),
-    editor.onEditorEvent('edit:discarded', editDiscarded)
+    editor.onEditorEvent('node:created', ofDocument(contentChanged)),
+    editor.onEditorEvent('node:updated', ofDocument(updated)),
+    editor.onEditorEvent('node:deleted', ofDocument(contentChanged)),
+    editor.onEditorEvent('node:reparented', ofDocument(contentChanged)),
+    editor.onEditorEvent('node:reordered', ofDocument(contentChanged)),
+    editor.onEditorEvent('graph:replaced', shownAnew),
+    editor.onEditorEvent('history:changed', ofDocument(historyChanged)),
+    editor.onEditorEvent('edit:discarded', ofDocument(editDiscarded)),
+    () => stopFollowingUnder?.()
   ]
 
   /**
@@ -150,7 +194,7 @@ export function createDocumentChanges(editor: Editor) {
   function capture() {
     const captured = capturedHistory.get(revision.value)
     if (captured) captured.saves++
-    else capturedHistory.set(revision.value, { history: editor.undo.peekUndo()?.id, saves: 1 })
+    else capturedHistory.set(revision.value, { history: newestStep(), saves: 1 })
     return revision.value
   }
 

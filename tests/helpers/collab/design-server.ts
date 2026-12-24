@@ -9,6 +9,7 @@ import {
   commitUploadSchema,
   createDocumentSchema,
   createUploadSchema,
+  saveDocumentVersionSchema,
   type DocumentPermission,
   type WorkspaceRole
 } from '@open-pencil/cloud/contract'
@@ -162,7 +163,22 @@ export async function serveDesign(
       if (!access) return refused(404, 'not_found')
       return Response.json({ ticket: await ticket(id, access) })
     },
-    'POST documents versions': (_, id, last) => {
+    'POST documents versions': async (request, id, last) => {
+      if (last === 'versions') {
+        const { name } = v.parse(saveDocumentVersionSchema, await request.json())
+        const version = {
+          id: crypto.randomUUID(),
+          revisionId: documents.get(id)?.current,
+          kind: 'named',
+          name,
+          description: null,
+          createdAt: new Date().toISOString(),
+          createdBy: { id: 'grace', name: 'Grace' },
+          restoredFromVersionId: null,
+          current: true
+        }
+        return Response.json({ version }, { status: 201 })
+      }
       if (!restorable) return refused(404, 'not_found')
       if (last === 'restore') {
         restore(restorable)

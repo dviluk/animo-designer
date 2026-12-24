@@ -59,10 +59,11 @@ export function createVariableActions(ctx: EditorContext) {
    * changed variables or to variables aliasing them. Every other variable change, such as adding,
    * renaming, reordering, or a token field, changes nothing the canvas draws, so it only refreshes
    * the views and leaves the canvas's recorded pictures in place. Records written into the graph
-   * without an editor action, such as a collaborator's, take effect through it.
+   * without an editor action, such as a collaborator's, take effect through it; `graph` is the
+   * one they were written into, where the editor shows another in its place meanwhile.
    */
-  function refreshVariables(scope: BindingScope) {
-    reconcileVariableLayouts(ctx.graph, scope)
+  function refreshVariables(scope: BindingScope, graph = ctx.graph) {
+    reconcileVariableLayouts(graph, scope)
     ctx.requestRender()
   }
 

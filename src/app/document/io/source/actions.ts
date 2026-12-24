@@ -26,6 +26,7 @@ import type { DocumentKeeper, DocumentSourceAccess } from '@/app/document/io/typ
 import { createDocumentRecovery, type RecoverySource } from '@/app/document/recovery'
 import { createRecoveryCover } from '@/app/document/recovery/cover'
 import { recoveryEnabled } from '@/app/document/recovery/preferences'
+import { documentOf, documentPage, pageStillIn, showsStandIn } from '@/app/editor/stand-in'
 import { storageLocationOf } from '@/app/integrations/storage/location'
 import { storageKeepsComments } from '@/app/integrations/storage/providers'
 import type { StorageDocumentBinding, StorageLocation } from '@/app/integrations/storage/types'
@@ -82,6 +83,14 @@ export function createDocumentSourceActions({
 }: DocumentSourceOptions) {
   const changes = createDocumentChanges(editor)
 
+  /** What is saved: the document, also while a preview stands in its place, and its page. */
+  const savedGraph = () => documentOf(editor)
+  /** A kept preview takes the place of the page in view, which the editor leaves a moment later. */
+  const savedPage = () => pageStillIn(savedGraph(), documentPage({ graph: editor.graph, state }))
+  /** The document as its cover is drawn, from no canvas while they show a stand-in. */
+  const coverSource = () =>
+    showsStandIn(editor) ? { graph: savedGraph(), canvasRenderers: [], state } : editor
+
   /** The file the document saves to; a browser's path is the URL it came from, not a file. */
   function sourceFile() {
     return { path: isTauri() ? getFilePath() : null, handle: getFileHandle() }
@@ -134,7 +143,7 @@ export function createDocumentSourceActions({
     return {
       ck: renderer?.ck,
       renderer: renderer ?? undefined,
-      pageId: state.currentPageId,
+      pageId: savedPage(),
       documentName: state.documentName
     }
   }
@@ -145,7 +154,7 @@ export function createDocumentSourceActions({
    */
   function buildFigStream() {
     const withoutComments = storageKeepsComments(getStorageBinding()?.providerId)
-    return exportFigFileStream(editor.graph, { ...figExportOptions(), withoutComments })
+    return exportFigFileStream(savedGraph(), { ...figExportOptions(), withoutComments })
   }
 
   /** The document's bytes as its next save writes them, for a copy that is saved elsewhere. */
@@ -169,15 +178,15 @@ export function createDocumentSourceActions({
   }
 
   async function cacheSavedFileCover(path: string, renderer: NonNullable<Editor['renderer']>) {
-    const cover = drawHomeCardCover(editor, renderer)
+    const cover = drawHomeCardCover(coverSource(), renderer)
     if (cover) {
       await cacheRecentFileCover(path, cover)
     }
   }
 
   function buildRecoveryFigFile() {
-    return exportFigFile(editor.graph, {
-      pageId: state.currentPageId,
+    return exportFigFile(savedGraph(), {
+      pageId: savedPage(),
       documentName: state.documentName
     })
   }
@@ -190,7 +199,7 @@ export function createDocumentSourceActions({
     buildFigFile: buildRecoveryFigFile,
     buildCover: createRecoveryCover(editor, () => {
       const renderer = getRenderer()
-      return renderer ? drawHomeCardCover(editor, renderer) : null
+      return renderer ? drawHomeCardCover(coverSource(), renderer) : null
     }),
     autosaves: () => hasWritableSource() && state.autosaveEnabled,
     source: () => (committedSource === undefined ? recoverySource() : committedSource)
@@ -205,13 +214,13 @@ export function createDocumentSourceActions({
     setFilePath(path)
     // Announced once the document's path and the files it names agree, as a room follows them.
     if (path && path !== from) {
-      editor.updateEnabledLibraries(() => rebaseLibraryFiles(editor.graph, from, path))
+      editor.updateEnabledLibraries(() => rebaseLibraryFiles(savedGraph(), from, path))
     }
   }
 
   const { saveFigFile, saveFigFileAs, writeFile } = createSaveActions({
     state,
-    getGraph: () => editor.graph,
+    getGraph: savedGraph,
     version: changes.revision,
     buildFigStream,
     getFilePath,
@@ -230,7 +239,7 @@ export function createDocumentSourceActions({
     setLastWriteTime,
     buildCover: (draw) => {
       const renderer = getRenderer()
-      return renderer ? draw(editor.graph, renderer, state.currentPageId) : null
+      return renderer ? draw(savedGraph(), renderer, savedPage()) : null
     },
     startWatchingFile: () => {
       void startWatchingFile()
@@ -280,7 +289,7 @@ export function createDocumentSourceActions({
     hasWritableSource,
     saveCurrentDocument: async (version) => {
       await refuseFileChangedOnDisk()
-      const editsIn = editsAtSave(editor.graph, getStorageBinding())
+      const editsIn = editsAtSave(savedGraph(), getStorageBinding())
       await saveAndTrack(async () => writeFile(await buildFigStream(), version, editsIn))
     },
     onFailed: (error) => void autosaveFailed.trigger(error)
@@ -427,10 +436,10 @@ export function createDocumentSourceActions({
     retargeting = true
     committedSource = recoverySource()
     const previous = { ...currentTarget(), documentName: state.documentName }
-    const librariesBefore = libraryFileLocations(editor.graph)
+    const librariesBefore = libraryFileLocations(savedGraph())
     planTarget()
     const planned = currentTarget()
-    const librariesPlanned = libraryFileLocations(editor.graph)
+    const librariesPlanned = libraryFileLocations(savedGraph())
     librariesMoved = !isEqual(librariesBefore, librariesPlanned)
     const plannedName = state.documentName
     const restore = () => {
@@ -448,7 +457,7 @@ export function createDocumentSourceActions({
       setFilePath(previous.filePath)
       // Exactly as they were, which a first save, with no folder to rebase from, can't rebuild.
       editor.updateEnabledLibraries(() =>
-        restoreLibraryFiles(editor.graph, librariesBefore, librariesPlanned, {
+        restoreLibraryFiles(savedGraph(), librariesBefore, librariesPlanned, {
           plannedPath: planned.filePath,
           restoredPath: previous.filePath
         })
@@ -499,7 +508,7 @@ export function createDocumentSourceActions({
    */
   async function saveFigFileCopy(write: (data: Uint8Array) => Promise<void>): Promise<boolean> {
     const version = changes.revision()
-    await write(await exportFigFile(editor.graph, figExportOptions()))
+    await write(await exportFigFile(savedGraph(), figExportOptions()))
     await recovery.markProtectedVersion(version)
     return true
   }

@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
 
+import { SceneGraph } from '@open-pencil/scene-graph'
+
 import {
   confirmDocumentClose,
   holdsUnkeptEdits,
@@ -7,12 +9,15 @@ import {
   type CloseResult
 } from '@/app/document/close/controller'
 
+const graph = new SceneGraph()
+
 test.each<Extract<CloseChoice, CloseResult>>(['cancel', 'discard'])(
   '%s does not save the document',
   async (choice) => {
     let saves = 0
     const result = await confirmDocumentClose(
       {
+        graph,
         state: { roomKeepsEdits: false },
         hasUnsavedChanges: () => true,
         saveFigFile: async () => {
@@ -31,6 +36,7 @@ test('clean documents close without prompting', async () => {
   expect(
     await confirmDocumentClose(
       {
+        graph,
         state: { roomKeepsEdits: false },
         hasUnsavedChanges: () => false,
         saveFigFile: async () => {
@@ -48,6 +54,7 @@ test('a cancelled file picker prevents close', async () => {
   expect(
     await confirmDocumentClose(
       {
+        graph,
         state: { roomKeepsEdits: false },
         hasUnsavedChanges: () => true,
         saveFigFile: async () => false
@@ -61,6 +68,7 @@ test('edits during a successful write prevent close', async () => {
   expect(
     await confirmDocumentClose(
       {
+        graph,
         state: { roomKeepsEdits: false },
         hasUnsavedChanges: () => true,
         saveFigFile: async () => true
@@ -75,6 +83,7 @@ test('a successful save of the current revision permits close', async () => {
   expect(
     await confirmDocumentClose(
       {
+        graph,
         state: { roomKeepsEdits: false },
         hasUnsavedChanges: () => dirty,
         saveFigFile: async () => {
@@ -91,6 +100,7 @@ test('write failures propagate without authorizing close', async () => {
   await expect(
     confirmDocumentClose(
       {
+        graph,
         state: { roomKeepsEdits: false },
         hasUnsavedChanges: () => true,
         saveFigFile: async () => {
@@ -105,6 +115,7 @@ test('write failures propagate without authorizing close', async () => {
 test('a document whose room keeps its edits saves without asking and closes', async () => {
   let saves = 0
   const inRoom = (save: () => Promise<boolean>) => ({
+    graph,
     state: { roomKeepsEdits: true },
     hasUnsavedChanges: () => true,
     saveFigFile: async () => {
@@ -135,6 +146,7 @@ test('a document whose room keeps its edits saves without asking and closes', as
 
 test('only edits nobody keeps hold a document open', () => {
   const document = (dirty: boolean, roomKeepsEdits: boolean) => ({
+    graph,
     state: { roomKeepsEdits },
     hasUnsavedChanges: () => dirty,
     saveFigFile: async () => true
@@ -149,6 +161,7 @@ test('a document whose room loses its edits while it saves asks as any other', a
   let asked = 0
   const result = await confirmDocumentClose(
     {
+      graph,
       state,
       hasUnsavedChanges: () => true,
       saveFigFile: async () => {

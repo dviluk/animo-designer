@@ -10,7 +10,7 @@ import { leaveRoom, openDocumentRoom, roomForStore } from '@/app/collab/rooms'
 import type { RoomIdentity } from '@/app/collab/session'
 import { pauseEdits } from '@/app/editor/edit-pause'
 import type { EditorStore } from '@/app/editor/session'
-import { showDocument } from '@/app/editor/stand-in'
+import { documentOf, showDocument } from '@/app/editor/stand-in'
 import { storageFetch } from '@/app/integrations/storage/s3/fetch'
 import { toast } from '@/app/shell/ui'
 import { leaveShownRoom, rememberShown, shownDocument } from '@/app/storage/shown'
@@ -282,19 +282,20 @@ export async function leaveClosedRoom(
     await Promise.resolve()
     leaveCloudRoom(store)
     // Whatever reached the room is in the document, stored or not; what was held for it did not.
-    const { leftUnsent } = rememberShown(store.graph, room.documentId, {})
+    const { leftUnsent } = rememberShown(documentOf(store), room.documentId, {})
     const unsent = dropHeldEdits(store) || leftUnsent
     const access = await room.nextTicket().then(
       () => 'open' as const,
       (error: unknown) => (room.isTurnedAway(error) ? ('ended' as const) : ('unknown' as const))
     )
     // The tab closed, shows another document, or was told to join again.
-    if (!cloudRoomsRefused.value.has(store) || !shownDocument(store.graph, room.documentId)) return
+    if (!cloudRoomsRefused.value.has(store) || !shownDocument(documentOf(store), room.documentId))
+      return
     if (access === 'open') {
       leaveRefusedRoom(store, room)
       return
     }
-    rememberShown(store.graph, room.documentId, { leftUnsaved: unsent, leftUnsent: unsent })
+    rememberShown(documentOf(store), room.documentId, { leftUnsaved: unsent, leftUnsent: unsent })
     if (access === 'ended') {
       await leaveShutOut(store, room.documentId)
       return
@@ -479,7 +480,7 @@ export async function uploadCloudDocument(store: EditorStore): Promise<boolean> 
   if (!live) return uploadStoredDocument(store)
   const saves = roomForStore(store)?.saves
   const documentId = store.getStorageBinding()?.documentId
-  const clients = documentId ? shownDocument(store.graph, documentId)?.clients : undefined
+  const clients = documentId ? shownDocument(documentOf(store), documentId)?.clients : undefined
   const own = clients && saves?.counts(clients)
   const uploaded = await live.room.upload()
   if (uploaded && own) saves?.markSaved(own)
@@ -491,7 +492,7 @@ const restarting = new WeakSet<EditorStore>()
 /** Takes the tab out of its room, leaving the document it shows as it is. */
 export function leaveCloudRoom(store: EditorStore): void {
   // While the room can still say which of the tab's edits are saved.
-  leaveShownRoom(store.graph)
+  leaveShownRoom(documentOf(store))
   // The relay goes on keeping what it has, which the tab would otherwise save again on its own.
   if (store.state.roomKeepsEdits) store.markDocumentSaved()
   const live = liveRooms.get(store)
@@ -564,7 +565,7 @@ export async function restartCloudRoom(
     leaveCloudRoom(store)
     // Until the new room says otherwise, whoever may only view still may only view.
     if (viewing) store.setReadOnly(true)
-    const known = shownDocument(store.graph, binding.documentId) !== null
+    const known = shownDocument(documentOf(store), binding.documentId) !== null
     await startCloudRoom(store, { begun, moving: true, rereads: rereads || !known })
   } finally {
     restarting.delete(store)

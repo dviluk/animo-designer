@@ -5,9 +5,12 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
+import { isEqual } from 'es-toolkit'
+
 import * as figModule from '@open-pencil/core/io/formats/fig'
 
-import { startCloudRoom, watchCloudRooms } from '@/app/cloud/rooms/live'
+import { openCloudDocumentRoom, startCloudRoom, watchCloudRooms } from '@/app/cloud/rooms/live'
+import { saveVersion } from '@/app/cloud/versions/actions'
 import {
   commitDOMCodeSession,
   createDOMCodeSession,
@@ -17,21 +20,36 @@ import {
 import { roomForStore } from '@/app/collab/rooms'
 import { areEditsPaused } from '@/app/editor/edit-pause'
 import type { EditorStore } from '@/app/editor/session'
-import { closeTab, createTab } from '@/app/tabs'
+import {
+  closeTab,
+  createTab,
+  getActiveTabId,
+  getTabById,
+  getTabForStore,
+  switchTab
+} from '@/app/tabs'
 
 import { useAutomationHandlerGlobals } from '#tests/helpers/automation/handlers'
 import { stubHTMLImporter } from '#tests/helpers/code-preview'
 import {
   cleanups,
+  closeAfterTest,
+  cloudRoomId,
   openRoom,
   type Relay,
   runCleanups,
   startRelay,
   until
 } from '#tests/helpers/collab/cloud'
-import { settle, tabReading, topLayer } from '#tests/helpers/collab/component-tabs'
+import { settle, showPage, tabReading, topLayer } from '#tests/helpers/collab/component-tabs'
 import { serveDesign, shows } from '#tests/helpers/collab/design-server'
-import { everywhere, graceMeetsRoom, pagesOf, storedDesign } from '#tests/helpers/collab/two-pages'
+import {
+  everywhere,
+  graceMeetsRoom,
+  pagesOf,
+  showEveryPage,
+  storedDesign
+} from '#tests/helpers/collab/two-pages'
 import { clearToasts } from '#tests/helpers/toasts'
 
 useAutomationHandlerGlobals()
@@ -103,6 +121,7 @@ async function newcomerSees(relay: Relay, documentId: string, file: Uint8Array) 
   const { session } = openRoom(relay, eve, { documentId, name: 'Eve' })
   await until(() => session.hasDocument.value && session.roomHasDocument())
   await settle()
+  await showEveryPage(eve)
   return pagesOf(eve.graph)
 }
 
@@ -129,8 +148,8 @@ for (const [label, close] of [
     expect(cover(window)).toEqual(APPROVED)
     const { design: now, copies } = await kept(served)
     expect(now).toEqual(APPROVED)
-    // The window counts as edited since the preview, so the older version may go to a copy.
-    for (const copy of copies) expect(copy).toEqual(OLDER)
+    // The window only previewed, so there is nothing of its own to keep.
+    expect(copies).toEqual([])
 
     rename(window, 'After')
     await window.saveFigFile()
@@ -233,7 +252,167 @@ test('a room that answers during a preview gets what was drawn before it', async
   )
 })
 
-test('a new design first saved during a preview holds the page the preview showed', async () => {
+for (const [answer, holds] of [
+  ['save', PREVIEWED],
+  ['discard', OLDER]
+] as const) {
+  test(`a design in its room closes during a preview when the person answers ${answer}`, async () => {
+    const served = await design()
+    const { window, documentId, file } = served
+    await preview(window)
+    const id = getTabForStore(window)?.id ?? ''
+    await closeTab(id, answer)
+    expect(getTabById(id) === undefined).toBe(true)
+    expect(await newcomerSees(served.relay(), documentId, file)).toEqual(holds)
+  })
+}
+
+describe('while a window previews code', () => {
+  /** Ada, who draws in the design beside the window, on a computer of her own. */
+  async function adaDraws(served: Design) {
+    const ada = await tabReading('this thread', served.file)
+    // The app ends the room of a document no tab shows, as soon as any tab changes.
+    const front = getActiveTabId()
+    const tab = createTab(ada)
+    switchTab(front)
+    cleanups.push(() => closeTab(tab.id, 'discard'))
+    const { documentId } = served
+    const room = openCloudDocumentRoom(ada, {
+      roomId: cloudRoomId(documentId),
+      transport: served.relay().join(documentId, 'Ada', 'edit', 'user', 0, {
+        id: crypto.randomUUID()
+      }),
+      permission: 'edit'
+    })
+    closeAfterTest(room)
+    await until(() => room.session.settled.value)
+    await showPage(ada, 'Cover')
+    await settle()
+    return ada
+  }
+
+  const variablesOf = (store: EditorStore) =>
+    [...store.graph.variables.values()].filter(({ deleted }) => !deleted).map(({ name }) => name)
+
+  for (const [label, close] of [
+    ['closed', resetDOMCodePreview],
+    [
+      'kept, then undone',
+      (window: EditorStore, session: ReturnType<typeof createDOMCodeSession>) => {
+        commitDOMCodeSession(window, session)
+        window.undoAction()
+      }
+    ]
+  ] as const) {
+    test(`what others draw is in the design once the preview is ${label}`, async () => {
+      const served = await design()
+      const { window } = served
+      const ada = await adaDraws(served)
+      const session = await preview(window)
+
+      const { graph } = ada
+      const page = topLayer(graph, 'Cover', 'Card').parentId ?? ''
+      ada.updateNodeWithUndo(topLayer(graph, 'Cover', 'Badge').id, { name: 'By Ada' })
+      ada.recordEdit({ label: 'Draw' }, () => {
+        graph.createNode('FRAME', page, { name: 'Added', width: 10, height: 10 })
+        graph.deleteNode(topLayer(graph, 'Cover', 'Card').id)
+      })
+      await settle()
+      expect(pagesOf(window.graph)).toEqual(PREVIEWED)
+      expect(cover(ada)).toEqual(['By Ada 40x40', 'Added 10x10'])
+
+      close(window, session)
+      await settle()
+      expect(cover(window)).toEqual(['By Ada 40x40', 'Added 10x10'])
+
+      window.updateNodeWithUndo(topLayer(window.graph, 'Cover', 'By Ada').id, { width: 90 })
+      await settle()
+      const drawn = ['By Ada 90x40', 'Added 10x10']
+      expect(cover(window)).toEqual(drawn)
+      expect(cover(ada)).toEqual(drawn)
+      const seen = await newcomerSees(served.relay(), served.documentId, served.file)
+      expect(seen.Cover).toEqual(drawn)
+    })
+  }
+
+  test('the design keeps its layers and variables for everyone', async () => {
+    const served = await design()
+    const { window } = served
+    const ada = await adaDraws(served)
+    window.recordEdit({ label: 'Add variable' }, () => {
+      const sizes = window.graph.createCollection('Sizes')
+      window.graph.createVariable('Gap', 'FLOAT', sizes.id, 8)
+    })
+    await settle()
+    expect(variablesOf(ada)).toEqual(['Gap'])
+    const drawn = pagesOf(ada.graph)
+
+    const session = await preview(window)
+    // Typing on shows a newer preview in place of the first.
+    expect(await previewDOMCode(window, session, '<p>Written on</p>', 'css')).toEqual({ ok: true })
+    await settle()
+    expect(variablesOf(ada)).toEqual(['Gap'])
+    expect(pagesOf(ada.graph)).toEqual(drawn)
+
+    window.updateNodeWithUndo(topLayer(window.graph, 'Code preview', 'Written').id, { width: 30 })
+    await settle()
+    expect(variablesOf(ada)).toEqual(['Gap'])
+    expect(pagesOf(ada.graph)).toEqual(drawn)
+
+    resetDOMCodePreview(window, session)
+    await settle()
+    expect(variablesOf(window)).toEqual(['Gap'])
+    expect(variablesOf(ada)).toEqual(['Gap'])
+    expect(cover(window)).toEqual(OLDER.Cover)
+  })
+})
+
+describe('during a preview the server gets the design', () => {
+  const DRAWN = { Cover: ['Card 40x40', 'Drawn 40x40'], More: OLDER.More }
+
+  /** A window that drew, then previewed code before anything saved what it drew. */
+  async function drewAndPreviewed(served: Design) {
+    rename(served.window, 'Drawn')
+    await settle()
+    return preview(served.window)
+  }
+  const stored = async (served: Design) =>
+    (await served.kept()).find(({ original }) => original)?.pages
+
+  test('when the person saves', async () => {
+    const served = await design()
+    const session = await drewAndPreviewed(served)
+    expect(await served.window.saveFigFile()).toBe(true)
+    await keeps(served, ({ design: cards }) => cards?.[1] === 'Drawn 40x40')
+    expect(await stored(served)).toEqual(DRAWN)
+    expect(served.window.hasUnsavedChanges()).toBe(false)
+
+    resetDOMCodePreview(served.window, session)
+    await settle()
+    expect(served.window.hasUnsavedChanges()).toBe(false)
+  })
+
+  test('when it saves by itself', async () => {
+    const file = await storedDesign()
+    const served = await serveDesign(file)
+    const window = await served.open()
+    window.state.autosaveEnabled = true
+    const alone = { ...served, file, window, approved: file }
+    await drewAndPreviewed(alone)
+    await keeps(alone, ({ design: cards }) => cards?.[1] !== 'Badge 40x40')
+    expect(await stored(alone)).toEqual(DRAWN)
+  })
+
+  test('when a version is named', async () => {
+    const served = await design()
+    await drewAndPreviewed(served)
+    const version = await saveVersion(served.window, { name: 'Approved', description: '' })
+    expect(version.name).toBe('Approved')
+    expect(await stored(served)).toEqual(DRAWN)
+  })
+})
+
+test('a new design first saved during a preview keeps it once its room opens', async () => {
   const served = await design()
   const place = served.window.getStorageBinding()
   if (!place) throw new Error('Expected a stored design')
@@ -241,19 +420,28 @@ test('a new design first saved during a preview holds the page the preview showe
   cleanups.push(() => closeTab(tabId, 'discard'))
   const documentId = crypto.randomUUID()
   store.setStorageDocumentSource({ ...place, documentId }, 'New')
-  const session = await preview(store)
+  store.updateNodeWithUndo(store.state.currentPageId, { name: 'Empty' })
+  await preview(store)
   expect(await store.saveFigFile()).toBe(true)
+  /** What the server keeps of the new design once an upload changed it from `before`. */
+  async function storedAfter(before?: unknown) {
+    for (;;) {
+      const pages = (await served.kept()).find(({ id }) => id === documentId)?.pages
+      if (pages && !isEqual(pages, before)) return pages
+      await settle()
+    }
+  }
+  expect(await storedAfter()).toEqual({ Empty: [] })
 
   void startCloudRoom(store)
   await shows(() => roomForStore(store)?.settled.value === true)
   await settle()
   expect(pagesOf(store.graph)).toEqual(PREVIEWED)
-  commitDOMCodeSession(store, session)
-  expect(pagesOf(store.graph)).toEqual(PREVIEWED)
-  expect(await newcomerSees(served.relay(), documentId, served.file)).toEqual(PREVIEWED)
-
-  await store.saveFigFile()
+  store.undoAction()
+  expect(pagesOf(store.graph)).toEqual({ Empty: [] })
+  store.redoAction()
   await settle()
-  const saved = (await served.kept()).find(({ id }) => id === documentId)
-  expect(saved?.pages).toEqual(PREVIEWED)
+  expect(await newcomerSees(served.relay(), documentId, served.file)).toEqual(PREVIEWED)
+  await store.saveFigFile()
+  expect(await storedAfter({ Empty: [] })).toEqual(PREVIEWED)
 })

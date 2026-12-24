@@ -7,13 +7,15 @@ import { loadHTMLImporter } from '@/app/document/io/importer'
 import type { EditorStore } from '@/app/editor/active-store'
 import { untilEditsResume } from '@/app/editor/edit-pause'
 import { appliesFontTracking, genericFontFamily } from '@/app/editor/fonts'
-import { documentOf, setStandIn } from '@/app/editor/stand-in'
+import { coverDocument, documentOf, documentPage, uncoverDocument } from '@/app/editor/stand-in'
 
 export type DOMCodeSession = {
   originalGraph: SceneGraph
   originalPageId: string
   /** The document's history, set aside while previews replace the document, which drops it. */
   originalHistory: { undo: EditorUndoEntry[]; redo: EditorUndoEntry[] }
+  /** The history's newest step. */
+  originalStep: string | undefined
   previewGraph: SceneGraph | null
   previewPageId: string | null
 }
@@ -23,6 +25,7 @@ export function createDOMCodeSession(store: EditorStore): DOMCodeSession {
     originalGraph: store.graph,
     originalPageId: store.state.currentPageId,
     originalHistory: { undo: [...store.undo.stacks.undo], redo: [...store.undo.stacks.redo] },
+    originalStep: store.undo.peekUndo()?.id,
     previewGraph: null,
     previewPageId: null
   }
@@ -73,24 +76,34 @@ export async function previewDOMCode(
     const pageId = graph.getPages()[0]?.id ?? graph.rootId
     session.previewGraph = graph
     session.previewPageId = pageId
-    store.replaceGraph(graph)
-    setStandIn(store, {
-      shown: graph,
+    coverDocument(graph, {
       document: session.originalGraph,
+      pageId: session.originalPageId,
+      newestStep: session.originalStep,
       putBack: () => resetDOMCodePreview(store, session),
       keep: () => commitDOMCodeSession(store, session)
     })
+    store.replaceGraph(graph)
     return { ok: true }
   } catch (error) {
+    // Still in view, so nothing covers it.
+    if (store.graph === session.originalGraph) uncoverDocument(session.originalGraph)
     return { ok: false, error: errorMessage(error) }
   }
 }
 
-/** Opens the document the session started from again, with its history. */
-function restoreOriginal(store: EditorStore, session: DOMCodeSession): void {
-  setStandIn(store, null)
-  store.replaceGraph(session.originalGraph)
-  store.undo.load(session.originalHistory)
+/** Opens the document the session started from again, with its history. The page it was on. */
+function restoreOriginal(store: EditorStore, session: DOMCodeSession): string {
+  const pageId = documentPage(store)
+  try {
+    store.replaceGraph(session.originalGraph)
+    store.undo.load(session.originalHistory)
+  } finally {
+    uncoverDocument(session.originalGraph)
+  }
+  // Someone else may have changed them meanwhile, which nothing here heard of.
+  store.refreshDocumentSettings()
+  return pageId
 }
 
 /**
@@ -99,8 +112,7 @@ function restoreOriginal(store: EditorStore, session: DOMCodeSession): void {
  */
 export function resetDOMCodePreview(store: EditorStore, session: DOMCodeSession): void {
   if (store.graph === session.previewGraph) {
-    restoreOriginal(store, session)
-    void store.switchPage(session.originalPageId)
+    void store.switchPage(restoreOriginal(store, session))
   }
   session.previewGraph = null
   session.previewPageId = null
@@ -115,10 +127,10 @@ export function commitDOMCodeSession(store: EditorStore, session: DOMCodeSession
   const preview = session.previewGraph
   const previewPageId = session.previewPageId
   if (!preview || !previewPageId || store.graph !== preview) return
-  restoreOriginal(store, session)
+  const pageId = restoreOriginal(store, session)
   const graph = store.graph
   // Made from the page the session started on, which undo opens again with the pages it restores.
-  store.recordEdit({ label: 'Edit HTML/CSS', pageId: session.originalPageId }, () => {
+  store.recordEdit({ label: 'Edit HTML/CSS', pageId }, () => {
     // The copied colours are in the preview's profile, so the document takes it, as it did when
     // the preview replaced it; the step records the profile with the rest.
     graph.documentColorSpace = preview.documentColorSpace

@@ -5,13 +5,15 @@
 import { watch } from 'vue'
 
 import { serveEmbedder, type EmbedListener, type EmbedPeer } from '@open-pencil/embed'
-import type { DocumentKind } from '@open-pencil/scene-graph'
+import type { DocumentKind, SceneGraph } from '@open-pencil/scene-graph'
 
 import { documentFileName } from '@/app/document/io/names'
 import type { DocumentKeeper } from '@/app/document/io/types'
+import { showsStandIn } from '@/app/editor/stand-in'
 
 /** The open document as the bridge sees it: its edited state, and the ways it saves. */
 export interface EmbeddedDocument {
+  readonly graph: SceneGraph
   readonly state: { documentName: string; documentKind: DocumentKind }
   hasUnsavedChanges: () => boolean
   saveFigFileCopy: (write: (data: Uint8Array) => Promise<void>) => Promise<boolean>
@@ -54,8 +56,9 @@ export function startEmbedderBridge<Document extends EmbeddedDocument>(
             }
           })
         }
+        // A preview of typed code is in no file yet, so the page is told of it as of an edit.
         stopWatching = watch(
-          () => opened.hasUnsavedChanges(),
+          () => opened.hasUnsavedChanges() || showsStandIn(opened),
           (edited) => connection.tell('edited', { edited })
         )
         connection.tell('opened', { name: opened.state.documentName })

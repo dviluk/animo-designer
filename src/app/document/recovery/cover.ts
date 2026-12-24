@@ -1,6 +1,8 @@
 import { createPageLayouts, type Editor } from '@open-pencil/core'
 import { documentThumbnailSubject } from '@open-pencil/core/io/formats/fig'
 
+import { documentOf } from '@/app/editor/stand-in'
+
 /**
  * Draws the cover of a document's recovery copies with `draw`, again only once the cover page
  * changed, not for each copy: drawing it costs as much as writing the copy. Null until `draw`
@@ -11,7 +13,7 @@ export function createRecoveryCover(editor: Editor, draw: () => Uint8Array | nul
   let last: { pageId: string; nodeIds: string; bytes: Uint8Array } | null = null
 
   return (): Uint8Array | null => {
-    const subject = documentThumbnailSubject(editor.graph)
+    const subject = documentThumbnailSubject(documentOf(editor))
     if (!subject) return null
     const { pageId } = subject
     // Choosing another thumbnail changes what the cover shows without changing its page.
