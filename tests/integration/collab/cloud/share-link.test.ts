@@ -124,6 +124,10 @@ async function graceFollowsLink(restores: number, permission: 'edit' | 'view' = 
   })
   createHomeTab()
   const others = new Set(getTabsSnapshot().map(({ id }) => id))
+  // Each restore can leave a copy in a tab beside this one.
+  cleanups.push(async () => {
+    for (const { id } of getTabsSnapshot()) if (!others.has(id)) await closeTab(id, 'discard')
+  })
   // A case that fails must not leave the opening waiting: it would show the next cases' pages.
   cleanups.push(() => held.resolve(undefined))
   const opened = presented(
@@ -132,7 +136,6 @@ async function graceFollowsLink(restores: number, permission: 'edit' | 'view' = 
   await joining.promise
   const tab = getTabsSnapshot().find(({ id }) => !others.has(id))
   if (!tab) throw new Error('Expected the link to open a tab')
-  cleanups.push(() => closeTab(tab.id, 'discard'))
   const { store } = tab
   const card = topLayer(store.graph, 'Cover', 'Card').id
   const shown = () => getNodeOrThrow(store.graph, card)

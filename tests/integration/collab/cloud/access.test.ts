@@ -84,11 +84,14 @@ const saidInTab = (why: string, name: string) => [
   )
 ]
 
+/** The ids of `tabs`, for a check: one that fails prints what it was given, and an editor takes gigabytes. */
+const idsOf = (tabs: { id: string }[]) => tabs.map(({ id }) => id)
+
 /** The one window beside `window`, closed once the test ends. */
 function windowBeside(window: EditorStore): EditorStore {
   const [beside, ...more] = windows().filter(({ store }) => store !== window)
   cleanups.push(() => closeTab(beside.id, 'discard'))
-  expect(more).toEqual([])
+  expect(idsOf(more)).toEqual([])
   return beside.store
 }
 
@@ -555,7 +558,7 @@ describe('a design opened by a link that is taken back', () => {
 
     expect(said()).toEqual(saidInTab('You can only view “Design” now\\.', 'Design'))
     const [beside, ...more] = opened().filter(({ store }) => store !== window)
-    expect(more).toEqual([])
+    expect(idsOf(more)).toEqual([])
     expect(cover(beside.store)).toEqual(['Offline 40x40', 'Sent 40x40'])
     expect(beside.store.hasUnsavedChanges()).toBe(true)
     expect(inTheRoom()).toContain('Sent')
