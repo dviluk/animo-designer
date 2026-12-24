@@ -3,6 +3,7 @@ import type { CollaborationTicket } from '@open-pencil/cloud/contract'
 import { BACKOFF, backoffDelay } from '@open-pencil/std/timing'
 
 import type { EditorStore } from '@/app/editor/session'
+import { showDocument } from '@/app/editor/stand-in'
 import type { StorageDocumentBinding } from '@/app/integrations/storage/types'
 import { shownDocument } from '@/app/storage/shown'
 import { getTabForStore } from '@/app/tabs'
@@ -94,6 +95,8 @@ export async function ticketToJoin(approach: RoomApproach): Promise<Collaboratio
   try {
     // A new document's room opens once its first upload has created it on the server.
     ticket = await onceOnServer(binding.documentId, nextTicket, closed)
+    // What follows asks which version the tab has, which a preview shown over it can't say.
+    showDocument(store)
     while (current() && ticket.provider === 'relay') {
       approach.rereads ||= await isBehind(store, binding.documentId, ticket, closed)
       if (!approach.rereads) {

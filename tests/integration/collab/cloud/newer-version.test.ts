@@ -109,6 +109,28 @@ describe('a window left open on an older version', () => {
     expect(await kept(served)).toEqual({ design: wanted, copies: [] })
   })
 
+  test('takes the name the design has by then, in every window, the room, and the next save', async () => {
+    const served = await design()
+    const windows = [await served.open(), await served.openAnother()]
+    for (const window of windows) await join(window)
+    served.rename('Renamed')
+    served.restore(served.approved)
+    for (const window of windows) await movesOn(window)
+    expect(windows.map(({ state }) => state.documentName)).toEqual(['Renamed', 'Renamed'])
+
+    const newcomer = await served.openAnother()
+    newcomer.state.documentName = 'Before the room answers'
+    await join(newcomer)
+    expect(newcomer.state.documentName).toBe('Renamed')
+
+    rename(newcomer, 'After')
+    await settle()
+    await newcomer.saveFigFile()
+    await until(async () => (await kept(served)).design?.[1] === 'After 40x40')
+    const saved = await served.kept()
+    expect(saved.map(({ name }) => name)).toEqual(['Renamed'])
+  })
+
   test('reads it before it joins, when nobody was signed in as the design went back', async () => {
     const served = await design()
     const window = await served.open()

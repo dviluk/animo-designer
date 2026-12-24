@@ -2,6 +2,7 @@ import { holdEdits } from '@open-pencil/core'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
 import type { EditorStore } from '@/app/editor/active-store'
+import { documentOf, showDocument } from '@/app/editor/stand-in'
 
 type Recording = ReturnType<typeof holdEdits>
 
@@ -17,12 +18,13 @@ export function dropHeldEdits(store: EditorStore): boolean {
 
 /**
  * Records what is edited from now until the document's room answers. A recording that runs already
- * goes on, unless another document took the place of its own.
+ * goes on, unless another document took the place of its own; a preview shown over it is none.
  */
 export function beginHoldingEdits(store: EditorStore): void {
-  if (begun.get(store)?.graph === store.graph) return
+  const graph = documentOf(store)
+  if (begun.get(store)?.graph === graph) return
   dropHeldEdits(store)
-  begun.set(store, { graph: store.graph, stop: holdEdits(store.graph) })
+  begun.set(store, { graph, stop: holdEdits(graph) })
 }
 
 /**
@@ -33,6 +35,8 @@ export function holdEditsForRoom(store: EditorStore): Recording {
   beginHoldingEdits(store)
   const recording = begun.get(store)
   return () => {
+    // The room's answer goes into the document, not into a preview shown over it.
+    showDocument(store)
     if (!recording || begun.get(store) !== recording) return null
     begun.delete(store)
     return recording.stop()

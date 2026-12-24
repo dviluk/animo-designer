@@ -10,6 +10,7 @@ import { leaveRoom, openDocumentRoom, roomForStore } from '@/app/collab/rooms'
 import type { RoomIdentity } from '@/app/collab/session'
 import { pauseEdits } from '@/app/editor/edit-pause'
 import type { EditorStore } from '@/app/editor/session'
+import { showDocument } from '@/app/editor/stand-in'
 import { storageFetch } from '@/app/integrations/storage/s3/fetch'
 import { toast } from '@/app/shell/ui'
 import { leaveShownRoom, rememberShown, shownDocument } from '@/app/storage/shown'
@@ -130,6 +131,8 @@ export function openCloudDocumentRoom(
       if (peerId !== RELAY_SERVER_PEER) return
       stopSynced()
       if (!canEdit || session.roomHasDocument()) return
+      // What is stored is asked of the design, not of a preview shown over it.
+      showDocument(store)
       // The tab's document is the stored revision unless it was edited first.
       session.shareDocument({ stored: !store.hasUnsavedChanges() })
     })

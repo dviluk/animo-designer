@@ -487,8 +487,8 @@ secrets.
     gave a resized instance the wrong sizes, which the room would then hold.
   - An agent's edit that is under way or waiting when a version is restored fails, and says that the document was
     replaced: what the agent read is gone.
-  - What is typed in a panel field other than the slide notes, and left during the wait, is refused. HTML/CSS still open
-    in the code panel when the account changes is dropped the same way.
+  - What is typed in a panel field other than the slide notes, and left during the wait, is refused. HTML/CSS shown
+    from the code panel leaves the canvas as a wait begins; its code stays in the panel until another layer is selected.
   - A picture, icon, SVG, Mermaid diagram or Figma paste begun before the wait can still land during it. It is recorded,
     and goes on top of the room's copy whole.
   - Someone who may only view a design can edit it when its room's ticket takes over ten seconds, at an open or after a
@@ -617,7 +617,19 @@ secrets.
   - **Restoring a version uploads the latest changes first,** so the history has them. When that fails, nothing is
     restored, and the message says so, after two seconds without a network and a minute at most. Opening a version as a
     copy still works then.
+  - **HTML/CSS shown from the code panel steps aside.** It stands in the place of the design while it is previewed, and
+    put the design it began from back as it closed, or as another layer was selected: after a restore, that was the
+    older version. Now the design is back before the window leaves its room or takes what one holds, so what was drawn
+    in it goes to the room, or to a copy as above. A preview that isn't shown any more puts nothing back, and one that
+    is ready after a restore doesn't show over the restored version. A new design saved for the first time during a
+    preview keeps the preview's page, as closing the panel does.
 - **The limits:**
+  - HTML/CSS shown as a window leaves its room or joins one isn't in the design, nor in the copy. Its code stays in the
+    panel, which still says it is shown, until another layer is selected; typing in it shows it again.
+  - Design JSX in the panel can still write older values over a restored version: its Reset, when nothing was selected
+    and no preview had worked yet, and the layer changes kept while its code had an error. Each is one undo step.
+  - A window that showed HTML/CSS counts as edited, so a restore can put the version it had in a copy though nothing was
+    drawn in it. Marking it saved isn't safe while a save made during a preview stores the preview, as upstream's does.
   - A server from before this change names no revision. A window that never was in a room of the design then joins as
     before; one that was goes by the room.
   - Taking back someone's access, or a link, moved a design to a new room as well, without ending the old one, so what
@@ -647,11 +659,15 @@ secrets.
     `src/app/collab/held-edits.ts`;
   - the copy: `unsaved-copy.ts` and `unsaved-copy-name.ts` (new) in `src/app/cloud/documents/`,
     `src/app/tabs/open/unsaved.ts` (new), and six texts in every language (`cloud/editor`);
-  - the restore: `src/app/cloud/versions/actions.ts` and `CloudVersionHistory.vue`.
+  - the restore: `src/app/cloud/versions/actions.ts` and `CloudVersionHistory.vue`;
+  - the code panel: `stand-in.ts` (new) and `edit-pause.ts` in `src/app/editor/`, `src/app/code/dom-preview.ts`, and the
+    room files above, which ask `stand-in.ts` for the design.
 - **The tests:** `tests/integration/collab/cloud/newer-version.test.ts` with `tests/helpers/collab/design-server.ts`
-  (both new), cases in `share-link.test.ts` and `waiting.test.ts` beside it, `tests/app/storage/local-store.test.ts`,
-  `packages/collab/tests/saves.test.ts`, `collaboration/service.test.ts` and `documents/versions.test.ts` in
-  `packages/cloud/tests/integration/server/`, and `tests/app/cloud/documents/unsaved-copy-name.test.ts` (new).
+  (both new), `code-preview.test.ts` beside it and `tests/app/code/dom-preview.test.ts` with
+  `tests/helpers/code-preview.ts` (all new), cases in `share-link.test.ts` and `waiting.test.ts`,
+  `tests/app/storage/local-store.test.ts`, `packages/collab/tests/saves.test.ts`, `collaboration/service.test.ts` and
+  `documents/versions.test.ts` in `packages/cloud/tests/integration/server/`, and
+  `tests/app/cloud/documents/unsaved-copy-name.test.ts` (new).
 
 ## The eighteenth change: an access taken back ends at once, and everyone else goes on drawing
 

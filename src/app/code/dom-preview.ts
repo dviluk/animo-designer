@@ -1,11 +1,13 @@
-import type { EditorUndoEntry } from '@open-pencil/core'
+import { resolveEditorProfile, type EditorUndoEntry } from '@open-pencil/core'
 import type { ComponentStyling } from '@open-pencil/dom-css/export'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { errorMessage } from '@open-pencil/std/errors'
 
 import { loadHTMLImporter } from '@/app/document/io/importer'
 import type { EditorStore } from '@/app/editor/active-store'
+import { untilEditsResume } from '@/app/editor/edit-pause'
 import { appliesFontTracking, genericFontFamily } from '@/app/editor/fonts'
+import { documentOf, setStandIn } from '@/app/editor/stand-in'
 
 export type DOMCodeSession = {
   originalGraph: SceneGraph
@@ -53,6 +55,8 @@ export async function previewDOMCode(
   source: string,
   styling: ComponentStyling
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  /** The document the code was written for. */
+  const written = documentOf(store)
   try {
     const { sceneGraphFromStyledHTML } = await loadHTMLImporter()
     const graph = await sceneGraphFromStyledHTML(await designDocument(source, styling), {
@@ -60,10 +64,22 @@ export async function previewDOMCode(
       genericFamily: genericFontFamily,
       fontTracking: appliesFontTracking
     })
+    await untilEditsResume(store)
+    // Code typed for another version covers none that took its place, such as a restored one.
+    if (documentOf(store) !== written || !resolveEditorProfile(store.state).edits) {
+      return { ok: false, error: 'The design changed meanwhile. Edit the code to show it.' }
+    }
+    if (store.graph !== session.previewGraph) Object.assign(session, createDOMCodeSession(store))
     const pageId = graph.getPages()[0]?.id ?? graph.rootId
     session.previewGraph = graph
     session.previewPageId = pageId
     store.replaceGraph(graph)
+    setStandIn(store, {
+      shown: graph,
+      document: session.originalGraph,
+      putBack: () => resetDOMCodePreview(store, session),
+      keep: () => commitDOMCodeSession(store, session)
+    })
     return { ok: true }
   } catch (error) {
     return { ok: false, error: errorMessage(error) }
@@ -72,25 +88,33 @@ export async function previewDOMCode(
 
 /** Opens the document the session started from again, with its history. */
 function restoreOriginal(store: EditorStore, session: DOMCodeSession): void {
+  setStandIn(store, null)
   store.replaceGraph(session.originalGraph)
   store.undo.load(session.originalHistory)
 }
 
+/**
+ * Shows the document again in place of the session's preview. Once the editor shows anything but
+ * that preview, such as a restored version, the session's document is an older one and stays away.
+ */
 export function resetDOMCodePreview(store: EditorStore, session: DOMCodeSession): void {
-  restoreOriginal(store, session)
-  void store.switchPage(session.originalPageId)
+  if (store.graph === session.previewGraph) {
+    restoreOriginal(store, session)
+    void store.switchPage(session.originalPageId)
+  }
   session.previewGraph = null
   session.previewPageId = null
 }
 
 /**
  * Makes the previewed document the open one, as one undo step: the editor goes back to the
- * document it had, with its history, and its pages give way to the preview's page.
+ * document it had, with its history, and its pages give way to the preview's page. A preview the
+ * editor no longer shows changes nothing.
  */
 export function commitDOMCodeSession(store: EditorStore, session: DOMCodeSession): void {
   const preview = session.previewGraph
   const previewPageId = session.previewPageId
-  if (!preview || !previewPageId) return
+  if (!preview || !previewPageId || store.graph !== preview) return
   restoreOriginal(store, session)
   const graph = store.graph
   // Made from the page the session started on, which undo opens again with the pages it restores.

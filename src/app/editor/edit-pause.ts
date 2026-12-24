@@ -2,6 +2,7 @@ import { createDeferred, type Deferred } from '@open-pencil/std/async'
 import { untilAborted } from '@open-pencil/std/timing'
 
 import type { EditorStore } from '@/app/editor/active-store'
+import { showDocument } from '@/app/editor/stand-in'
 
 /** Who has paused each document's edits, and what waits for them to resume. */
 const pauses = new WeakMap<EditorStore, { holders: number; resumed: Deferred<undefined> }>()
@@ -11,6 +12,7 @@ const pauses = new WeakMap<EditorStore, { holders: number; resumed: Deferred<und
  * agents' wait. Pauses that overlap end with the last one.
  */
 export function pauseEdits(store: EditorStore): () => void {
+  showDocument(store)
   const pause = pauses.get(store) ?? { holders: 0, resumed: createDeferred<undefined>() }
   pause.holders++
   pauses.set(store, pause)
